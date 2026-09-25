@@ -18,6 +18,7 @@ import {
   stopRecording,
 } from "./api";
 import { lipSync } from "./lipsync";
+import { logSelfEcho, speakingState, type UtteranceSpeaking } from "./speakingState";
 import { vadMonitor } from "./vad";
 
 interface ControllerOpts {
@@ -34,6 +35,8 @@ export class ListenController {
   private unsubscribe: (() => void) | null = null;
   private opts: ControllerOpts;
   private recording = false;
+  /** Whether her playback overlapped the current recording (Self-echo log). */
+  private utterance: UtteranceSpeaking | null = null;
 
   constructor(opts: ControllerOpts) {
     this.opts = opts;
@@ -65,6 +68,9 @@ export class ListenController {
   }
 
   private async onStart(): Promise<void> {
+    // Sample before barge-in stops her voice: a recording that started
+    // during playback counts as speaking.
+    if (!this.recording) this.utterance = speakingState.beginUtterance();
     // Barge-in: kill any current TTS + generation so the assistant listens.
     lipSync.stop();
     cancelGeneration().catch(() => {});
@@ -87,10 +93,16 @@ export class ListenController {
     try {
       const raw = await stopRecording();
       const text = raw.trim();
+      const utterance = this.utterance;
+      this.utterance = null;
       if (!text) {
         this.opts.onIgnored?.("", "empty");
         return;
       }
+      logSelfEcho(
+        "heard",
+        `speaking=${utterance?.wasSpeaking() ?? speakingState.isSpeaking()} text=${JSON.stringify(text)}`,
+      );
       const gated = applyWakeWord(text, this.opts.getWakeWord());
       if (gated === null) {
         this.opts.onIgnored?.(text, "wake-word");

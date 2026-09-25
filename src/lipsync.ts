@@ -8,6 +8,7 @@
 //     with <audio>.currentTime. The analyser is never connected to output.
 
 import { invoke } from "@tauri-apps/api/core";
+import { logSelfEcho, speakingState } from "./speakingState";
 
 type Listener = (level: number) => void;
 
@@ -29,6 +30,8 @@ class LipSyncBus {
   private lastPlayedAt = 0;
   private playToken = 0;
   private volume = 1;
+  /** True between a successful play() and its end/stop (Self-echo log). */
+  private playbackLive = false;
 
   subscribe(cb: Listener): () => void {
     this.listeners.add(cb);
@@ -62,7 +65,8 @@ class LipSyncBus {
     this.lastPlayedAt = now;
 
     const token = ++this.playToken;
-    this.stop();
+    // Next chunk of the same reply: she is still speaking while it loads.
+    this.halt();
 
     // Read bytes via Tauri IPC (raw u8 Response, no JSON/base64 overhead).
     let bytes: ArrayBuffer;
@@ -91,6 +95,7 @@ class LipSyncBus {
       );
     } catch (err) {
       console.warn("[tts] read_tts_bytes failed:", err);
+      if (token === this.playToken) this.endPlayback("error");
       return;
     }
     if (token !== this.playToken) return;
@@ -140,6 +145,7 @@ class LipSyncBus {
     el.onended = () => {
       cleanup();
       if (this.el === el) {
+        this.endPlayback("ended");
         this.el = null;
         this.stopLoop();
       }
@@ -148,6 +154,7 @@ class LipSyncBus {
       console.warn("[tts] audio element error:", e);
       cleanup();
       if (this.el === el) {
+        this.endPlayback("error");
         this.el = null;
         this.stopLoop();
       }
@@ -159,12 +166,31 @@ class LipSyncBus {
       console.warn("[tts] audio.play() failed:", err);
       cleanup();
       this.el = null;
+      if (token === this.playToken) this.endPlayback("error");
       return;
+    }
+    if (this.el === el && !el.ended && !this.playbackLive) {
+      this.playbackLive = true;
+      speakingState.playbackStarted();
+      logSelfEcho("playback-start");
     }
     this.startLoop();
   }
 
+  private endPlayback(reason: "ended" | "error" | "stopped"): void {
+    if (!this.playbackLive) return;
+    this.playbackLive = false;
+    speakingState.playbackEnded();
+    logSelfEcho("playback-end", `reason=${reason}`);
+  }
+
   stop(): void {
+    this.endPlayback("stopped");
+    this.halt();
+  }
+
+  /** Stop the audio element without ending her playback window. */
+  private halt(): void {
     if (this.el) {
       try {
         this.el.onended = null;
