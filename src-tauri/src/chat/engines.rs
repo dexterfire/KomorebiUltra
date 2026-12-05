@@ -85,7 +85,7 @@ pub(super) async fn stream_cloud(
 
 pub(super) async fn stream_local(
     app: &AppHandle<Wry>,
-    _service: &ChatService,
+    service: &ChatService,
     id: &str,
     messages: &[ChatMessage],
 ) -> Result<String, String> {
@@ -114,9 +114,34 @@ pub(super) async fn stream_local(
             Ok(acc)
         }
         Err(LlmError::NotAvailable) => {
-            // Graceful fallback: tell the user how to proceed.
-            let msg = "Local model isn't wired up yet in this build. \
-                       Switch to Cloud mode in settings (Auto will still fall back to Cloud for heavy queries).";
+            // No local GGUF is wired up in this build (the `local-llm`
+            // feature is off or `local_model_path` is unset). Rather than
+            // dead-ending every turn with a canned notice — which is what
+            // happens in Local mode, since `Mode::Local` always routes
+            // here — fall back to the cloud engine whenever a key is
+            // available. The user asked a question; answer it.
+            if settings::get_openrouter_key(app).is_some() {
+                tracing::info!("local engine unavailable; falling back to cloud");
+                emit(
+                    app,
+                    ChatEventOut::Started {
+                        id: id.into(),
+                        route: "cloud".into(),
+                    },
+                );
+                return stream_cloud(app, service, id, messages).await;
+            }
+            // Genuinely nothing to answer with — say so in the user's
+            // language instead of an English string a Russian Piper voice
+            // will mangle.
+            let msg = match settings::resolve_language(app) {
+                "ru" => "Локальная модель в этой сборке не подключена, и ключ OpenRouter не задан. \
+                         Откройте настройки и добавьте ключ OpenRouter — тогда ответы пойдут через облако.",
+                "uk" => "Локальна модель у цій збірці не під'єднана, і ключ OpenRouter не задано. \
+                         Відкрийте налаштування й додайте ключ OpenRouter — тоді відповіді підуть через хмару.",
+                _ => "Local model isn't wired up in this build and no OpenRouter key is set. \
+                      Open settings and add an OpenRouter key so replies can go through the cloud.",
+            };
             emit(
                 app,
                 ChatEventOut::Token {

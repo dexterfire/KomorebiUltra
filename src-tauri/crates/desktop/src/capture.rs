@@ -96,3 +96,20 @@ fn encode_png(img: image::RgbaImage) -> Result<Vec<u8>, DesktopError> {
     img.write_to(&mut out, ImageFormat::Png).map_err(cap_err)?;
     Ok(out.into_inner())
 }
+
+/// Capture only the explicitly pinned foreground window; never fall back to a monitor.
+/// The small luminance signature is used locally to skip unchanged game frames.
+pub fn capture_mila_window(pid: u32, title: &str) -> Result<(Vec<u8>, Vec<u8>), DesktopError> {
+    let mut matches = xcap::Window::all().map_err(cap_err)?.into_iter().filter(|w| {
+        w.pid().ok() == Some(pid) && w.title().ok().as_deref() == Some(title)
+            && !w.is_minimized().unwrap_or(true)
+    });
+    let win = matches.next().ok_or_else(|| DesktopError::Capture("Pinned game window not found".into()))?;
+    if matches.next().is_some() { return Err(DesktopError::Capture("Ambiguous game window".into())); }
+    let frame = image::DynamicImage::ImageRgba8(win.capture_image().map_err(cap_err)?);
+    let stamp = frame.thumbnail_exact(32, 18).to_luma8().into_raw();
+    let (lo, hi) = stamp.iter().fold((255_u8,0_u8),|(lo,hi),&v|(lo.min(v),hi.max(v)));
+    if hi.saturating_sub(lo) < 12 { return Err(DesktopError::Capture("Empty game frame".into())); }
+    let small = frame.thumbnail(800, 450).to_rgba8();
+    Ok((encode_png(small)?, stamp))
+}

@@ -15,12 +15,14 @@
 
 mod stt;
 mod tts;
-mod wav;
+pub(crate) mod wav;
 
 pub use stt::{transcribe, OpenRouterSttConfig};
 pub use tts::{OpenRouterTts, OpenRouterTtsConfig};
 
-const ENDPOINT: &str = "https://openrouter.ai/api/v1/chat/completions";
+// Routed through the local OmniRoute gateway (OpenRouter-compatible
+// REST) rather than openrouter.ai directly.
+const ENDPOINT: &str = "http://localhost:20128/v1/chat/completions";
 
 #[derive(thiserror::Error, Debug)]
 pub enum OpenRouterVoiceError {

@@ -10,6 +10,7 @@
     "tauri": "tauri",
     "lint": "eslint \"src/**/*.{ts,tsx}\"",
     "typecheck": "tsc -b",
+    "test": "vitest run",
     "fetch:piper": "node scripts/fetch-piper.mjs"
   },
   "dependencies": {
@@ -24,7 +25,8 @@
     "pixi-live2d-display-lipsyncpatch": "0.5.0-ls-8",
     "pixi.js": "^7.4.3",
     "react": "^19.2.0",
-    "react-dom": "^19.2.0"
+    "react-dom": "^19.2.0",
+    "ws": "8.18.3"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.11.2",
@@ -34,6 +36,7 @@
     "@vitejs/plugin-react": "^6.0.2",
     "esbuild": "^0.28.0",
     "typescript": "^6.0.3",
-    "vite": "^8.0.14"
+    "vite": "^8.0.14",
+    "vitest": "^5.0.1"
   }
 }

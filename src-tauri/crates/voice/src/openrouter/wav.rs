@@ -28,7 +28,7 @@ pub(super) fn wrap_pcm16_as_wav(pcm: &[u8], sample_rate: u32) -> Vec<u8> {
 
 /// Encode mono f32 samples in `[-1.0, 1.0]` as a 16-bit PCM WAV blob.
 /// Used for shipping `Recorder` output to OpenRouter as `input_audio`.
-pub(super) fn encode_wav_pcm16_mono(samples: &[f32], sample_rate: u32) -> Vec<u8> {
+pub(crate) fn encode_wav_pcm16_mono(samples: &[f32], sample_rate: u32) -> Vec<u8> {
     let num_samples = samples.len();
     let byte_rate = sample_rate * 2; // mono * 16-bit
     let data_size = (num_samples * 2) as u32;

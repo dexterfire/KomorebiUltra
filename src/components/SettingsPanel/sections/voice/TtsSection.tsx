@@ -17,6 +17,7 @@ import {
 import { t, useLocale } from "../../../../i18n";
 import ExternalLink from "../../../ExternalLink";
 import { inputStyle } from "../../styles";
+import EdgeTtsSection from "./EdgeTtsSection";
 import OpenRouterVoiceSection from "./OpenRouterVoiceSection";
 import ProsodySection from "./ProsodySection";
 import ProviderSection from "./ProviderSection";
@@ -122,6 +123,7 @@ export default function TtsSection({ settings, refresh }: Props) {
       <ProviderSection settings={settings} refresh={refresh} />
       <SoVitsSection settings={settings} refresh={refresh} />
       <OpenRouterVoiceSection settings={settings} refresh={refresh} />
+      <EdgeTtsSection settings={settings} refresh={refresh} />
     </div>
   );
 }

@@ -7,7 +7,9 @@ use crate::{
 };
 use serde::Deserialize;
 
-const URL: &str = "https://openrouter.ai/api/v1/chat/completions";
+// Routed through the local OmniRoute gateway (OpenRouter-compatible
+// REST) rather than openrouter.ai directly.
+const URL: &str = "http://localhost:20128/v1/chat/completions";
 
 pub struct OpenRouterImage {
     http: reqwest::Client,

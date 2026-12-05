@@ -2,6 +2,8 @@
 
 mod chat;
 mod coach;
+mod mila;
+mod mila_providers;
 mod commands;
 mod desktop_cmds;
 mod feedback;
@@ -23,14 +25,72 @@ mod weather;
 use std::sync::Arc;
 use tauri_plugin_global_shortcut::ShortcutState;
 
+/// Логи пишем и в stdout (когда он есть), и в файл.
+///
+/// WHY: `main.rs` теперь всегда `windows_subsystem = "windows"`, поэтому
+/// консольного окна нет — а вместе с ним у debug-сборки пропадает stdout.
+/// Раньше логи можно было смотреть только в том самом окне консоли, которое
+/// мешало пользователю. Файл: `%LOCALAPPDATA%\Komorebi\logs\komorebi.log`
+/// (при старте обрезается, если вырос больше 8 МБ).
+fn init_tracing() {
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| "info,komorebi=debug".into());
+    let file = open_log_file();
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_ansi(file.is_none())
+        .with_writer(move || TeeWriter {
+            file: file.as_ref().and_then(|f| f.try_clone().ok()),
+        })
+        .init();
+}
+
+fn open_log_file() -> Option<std::fs::File> {
+    let dir = std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("Komorebi")
+        .join("logs");
+    std::fs::create_dir_all(&dir).ok()?;
+    let path = dir.join("komorebi.log");
+    if std::fs::metadata(&path)
+        .map(|m| m.len() > 8 * 1024 * 1024)
+        .unwrap_or(false)
+    {
+        let _ = std::fs::remove_file(&path);
+    }
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .ok()
+}
+
+struct TeeWriter {
+    file: Option<std::fs::File>,
+}
+
+impl std::io::Write for TeeWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let _ = std::io::stdout().write_all(buf);
+        if let Some(f) = self.file.as_mut() {
+            let _ = f.write_all(buf);
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        let _ = std::io::stdout().flush();
+        if let Some(f) = self.file.as_mut() {
+            let _ = f.flush();
+        }
+        Ok(())
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "info,komorebi=debug".into()),
-        )
-        .init();
+    init_tracing();
 
     let (toggle_input, vision_region) = shortcuts::defaults();
 
@@ -66,6 +126,7 @@ pub fn run() {
                 .build(),
         )
         .manage(Arc::new(chat::ChatService::new()))
+        .manage(mila::MilaState::default())
         .manage(komorebi_voice::tts::PiperTts::new())
         .manage(komorebi_voice::sovits::SoVitsTts::new())
         .manage(komorebi_voice::stt::Recorder::new())
@@ -75,11 +136,20 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             // chat
             commands::chat::send_message,
+            mila::mila_arm,
+            mila_providers::mila_provider_state,
+            mila_providers::mila_provider_test,
+            mila_providers::mila_provider_save,
+            mila::mila_confirm_game,
+            mila::mila_turn,
+            mila::mila_chat_feed,
+            mila::mila_chat_poll,
             commands::chat::cancel_generation,
             commands::chat::reset_chat,
             // system
             commands::system::get_settings,
             commands::system::system_info,
+            commands::system::is_debug_build,
             // routing / OpenRouter
             commands::routing::set_openrouter_key,
             commands::routing::set_mode,
@@ -108,7 +178,9 @@ pub fn run() {
             commands::tts::set_openrouter_tts_enabled,
             commands::tts::set_openrouter_tts_model,
             commands::tts::set_openrouter_tts_voice,
+            commands::tts::set_edge_tts_voice,
             commands::tts::speak_text,
+            commands::tts::mila_voice_presets,
             commands::tts::speak_reaction,
             commands::tts::react_event,
             commands::tts::read_tts_bytes,
@@ -117,6 +189,8 @@ pub fn run() {
             commands::stt::start_recording,
             commands::stt::stop_recording,
             commands::stt::cancel_recording,
+            commands::stt::arm_recorder,
+            commands::stt::disarm_recorder,
             commands::stt::set_wake_word,
             commands::stt::set_listen_enabled,
             commands::stt::set_auto_listen,

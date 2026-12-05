@@ -11,6 +11,7 @@
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use parking_lot::Mutex;
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Sender};
 use std::sync::Arc;
@@ -33,11 +34,55 @@ pub enum SttError {
     WorkerGone,
 }
 
-/// Captured audio (mono f32 at the device sample rate).
+/// Audio kept from before `start` while the recorder is armed. Covers the
+/// VAD speech-hang + IPC + stream-start latency, which otherwise eats the
+/// first syllables of every utterance.
+const PREROLL_SECS: f32 = 1.0;
+
+/// Captured audio (mono f32 at the device sample rate). While armed but not
+/// recording, the newest `ring_cap` samples are kept in `ring`; `begin`
+/// seeds the recording with them.
 #[derive(Default)]
-struct Recording {
-    samples: Vec<f32>,
+struct Capture {
     input_rate: u32,
+    ring: VecDeque<f32>,
+    ring_cap: usize,
+    recording: bool,
+    samples: Vec<f32>,
+}
+
+impl Capture {
+    fn new(input_rate: u32, ring_cap: usize, recording: bool) -> Self {
+        Self {
+            input_rate,
+            ring: VecDeque::with_capacity(ring_cap),
+            ring_cap,
+            recording,
+            samples: Vec::with_capacity(input_rate as usize * 8),
+        }
+    }
+
+    fn push(&mut self, s: f32) {
+        if self.recording {
+            self.samples.push(s);
+        } else if self.ring_cap > 0 {
+            if self.ring.len() == self.ring_cap {
+                self.ring.pop_front();
+            }
+            self.ring.push_back(s);
+        }
+    }
+
+    fn begin(&mut self) {
+        self.samples.clear();
+        self.samples.extend(self.ring.drain(..));
+        self.recording = true;
+    }
+
+    fn finish(&mut self) -> Vec<f32> {
+        self.recording = false;
+        std::mem::take(&mut self.samples)
+    }
 }
 
 enum Command {
@@ -46,6 +91,13 @@ enum Command {
         reply: Sender<Result<(), SttError>>,
     },
     Stop(Sender<Result<Vec<f32>, SttError>>),
+    /// Keep the input stream open between recordings (with pre-roll).
+    Arm {
+        device: Option<String>,
+        reply: Sender<Result<(), SttError>>,
+    },
+    /// Close the kept-open stream (after the current recording, if any).
+    Disarm,
 }
 
 /// Public handle. Cheap to clone. `Send + Sync` because the !Send cpal stream
@@ -104,51 +156,119 @@ impl Recorder {
             .map_err(|_| SttError::WorkerGone)?;
         rx.recv().map_err(|_| SttError::WorkerGone)?
     }
+
+    /// Open the input stream now and keep it open, buffering the last
+    /// [`PREROLL_SECS`] so a later `start` includes speech that began
+    /// before it was called. Used by hands-free listening.
+    pub fn arm(&self, device: Option<String>) -> Result<(), SttError> {
+        let (tx, rx) = mpsc::channel();
+        self.tx
+            .send(Command::Arm { device, reply: tx })
+            .map_err(|_| SttError::WorkerGone)?;
+        rx.recv().map_err(|_| SttError::WorkerGone)?
+    }
+
+    pub fn disarm(&self) -> Result<(), SttError> {
+        self.tx
+            .send(Command::Disarm)
+            .map_err(|_| SttError::WorkerGone)
+    }
+}
+
+/// The open input stream plus its capture buffer. Armed streams outlive
+/// individual recordings; unarmed ones are dropped on `Stop`.
+struct Live {
+    _stream: cpal::Stream,
+    cap: Arc<Mutex<Capture>>,
+    armed: bool,
 }
 
 fn worker_loop(rx: mpsc::Receiver<Command>, recording_flag: Arc<Mutex<bool>>) {
-    let mut active: Option<(cpal::Stream, Arc<Mutex<Recording>>)> = None;
+    let mut live: Option<Live> = None;
 
     while let Ok(cmd) = rx.recv() {
         match cmd {
             Command::Start { device, reply } => {
-                if active.is_some() {
-                    let _ = reply.send(Err(SttError::Capture("already recording".into())));
-                    continue;
-                }
-                match build_stream(device.as_deref()) {
-                    Ok((stream, buf)) => {
-                        active = Some((stream, buf));
-                        *recording_flag.lock() = true;
-                        let _ = reply.send(Ok(()));
+                let res = match &live {
+                    Some(l) if l.cap.lock().recording => {
+                        Err(SttError::Capture("already recording".into()))
                     }
-                    Err(e) => {
-                        let _ = reply.send(Err(e));
+                    Some(l) => {
+                        l.cap.lock().begin();
+                        Ok(())
                     }
+                    None => build_stream(device.as_deref(), false, true).map(|(stream, cap)| {
+                        live = Some(Live {
+                            _stream: stream,
+                            cap,
+                            armed: false,
+                        });
+                    }),
+                };
+                if res.is_ok() {
+                    *recording_flag.lock() = true;
                 }
+                let _ = reply.send(res);
             }
             Command::Stop(reply) => {
-                let Some((stream, buf)) = active.take() else {
+                let Some(l) = live.as_ref().filter(|l| l.cap.lock().recording) else {
                     let _ = reply.send(Err(SttError::NotRecording));
                     continue;
                 };
-                drop(stream); // stops capture
+                let (samples, rate) = {
+                    let mut cap = l.cap.lock();
+                    (cap.finish(), cap.input_rate)
+                };
+                if !l.armed {
+                    live = None; // stops capture
+                }
                 *recording_flag.lock() = false;
-                let rec = std::mem::take(&mut *buf.lock());
-                if rec.samples.is_empty() {
+                if samples.is_empty() {
                     let _ = reply.send(Err(SttError::EmptyRecording));
                 } else {
-                    let out = resample_to_16k(&rec.samples, rec.input_rate);
-                    let _ = reply.send(Ok(out));
+                    let _ = reply.send(Ok(resample_to_16k(&samples, rate)));
+                }
+            }
+            Command::Arm { device, reply } => {
+                let res = match &mut live {
+                    Some(l) => {
+                        let mut cap = l.cap.lock();
+                        cap.ring_cap = preroll_cap(cap.input_rate);
+                        l.armed = true;
+                        Ok(())
+                    }
+                    None => build_stream(device.as_deref(), true, false).map(|(stream, cap)| {
+                        live = Some(Live {
+                            _stream: stream,
+                            cap,
+                            armed: true,
+                        });
+                    }),
+                };
+                let _ = reply.send(res);
+            }
+            Command::Disarm => {
+                if let Some(l) = &mut live {
+                    if l.cap.lock().recording {
+                        l.armed = false; // dropped by the pending Stop
+                    } else {
+                        live = None;
+                    }
                 }
             }
         }
     }
 }
 
+fn preroll_cap(input_rate: u32) -> usize {
+    (input_rate as f32 * PREROLL_SECS) as usize
+}
+
 fn build_stream(
     preferred: Option<&str>,
-) -> Result<(cpal::Stream, Arc<Mutex<Recording>>), SttError> {
+    armed: bool,
+    recording: bool,
+) -> Result<(cpal::Stream, Arc<Mutex<Capture>>), SttError> {
     let host = cpal::default_host();
     let device = pick_input_device(&host, preferred).ok_or(SttError::NoInputDevice)?;
     let config = device
@@ -157,17 +277,15 @@ fn build_stream(
     let channels = config.channels() as usize;
     let sample_rate = config.sample_rate();
 
-    let buf = Arc::new(Mutex::new(Recording {
-        samples: Vec::with_capacity(sample_rate as usize * 8),
-        input_rate: sample_rate,
-    }));
+    let ring_cap = if armed { preroll_cap(sample_rate) } else { 0 };
+    let buf = Arc::new(Mutex::new(Capture::new(sample_rate, ring_cap, recording)));
     let buf_cb = buf.clone();
 
     let err_fn = |e| tracing::warn!(?e, "cpal input stream error");
     let stream = match config.sample_format() {
         cpal::SampleFormat::F32 => device.build_input_stream(
             &config.into(),
-            move |data: &[f32], _| append_mono_f32(&mut buf_cb.lock().samples, data, channels),
+            move |data: &[f32], _| append_mono_f32(&mut buf_cb.lock(), data, channels),
             err_fn,
             None,
         ),
@@ -180,7 +298,7 @@ fn build_stream(
                     for s in frame {
                         acc += (*s as f32) / (i16::MAX as f32);
                     }
-                    dst.samples.push(acc / channels as f32);
+                    dst.push(acc / channels as f32);
                 }
             },
             err_fn,
@@ -195,7 +313,7 @@ fn build_stream(
                     for s in frame {
                         acc += (*s as f32 - 32768.0) / 32768.0;
                     }
-                    dst.samples.push(acc / channels as f32);
+                    dst.push(acc / channels as f32);
                 }
             },
             err_fn,
@@ -215,9 +333,11 @@ fn build_stream(
     Ok((stream, buf))
 }
 
-fn append_mono_f32(dst: &mut Vec<f32>, src: &[f32], channels: usize) {
+fn append_mono_f32(dst: &mut Capture, src: &[f32], channels: usize) {
     if channels == 1 {
-        dst.extend_from_slice(src);
+        for &s in src {
+            dst.push(s);
+        }
     } else {
         for frame in src.chunks(channels) {
             let sum: f32 = frame.iter().sum();
@@ -310,6 +430,31 @@ pub type WhisperModelPath = PathBuf;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capture_preroll_seeds_recording() {
+        let mut c = Capture::new(10, 3, false);
+        for s in [1.0, 2.0, 3.0, 4.0, 5.0] {
+            c.push(s);
+        }
+        c.begin();
+        c.push(6.0);
+        assert_eq!(c.finish(), vec![3.0, 4.0, 5.0, 6.0]);
+        // Ring was drained by `begin`; the next recording starts clean.
+        c.push(7.0);
+        c.begin();
+        assert_eq!(c.finish(), vec![7.0]);
+    }
+
+    #[test]
+    fn capture_unarmed_has_no_preroll() {
+        let mut c = Capture::new(10, 0, true);
+        c.push(1.0);
+        assert_eq!(c.finish(), vec![1.0]);
+        c.push(2.0);
+        c.begin();
+        assert_eq!(c.finish(), Vec::<f32>::new());
+    }
 
     #[test]
     fn resample_identity() {

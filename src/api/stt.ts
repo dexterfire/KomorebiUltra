@@ -68,12 +68,20 @@ export async function startRecording(): Promise<void> {
   await invoke("start_recording");
 }
 
-export async function stopRecording(): Promise<string> {
-  return invoke<string>("stop_recording");
+export async function stopRecording(milaMode = false): Promise<string> {
+  return invoke<string>("stop_recording", { milaMode });
 }
 
 export async function cancelRecording(): Promise<void> {
   await invoke("cancel_recording");
+}
+
+export async function armRecorder(): Promise<void> {
+  await invoke("arm_recorder");
+}
+
+export async function disarmRecorder(): Promise<void> {
+  await invoke("disarm_recorder");
 }
 
 export async function setWakeWord(phrase: string): Promise<void> {

@@ -185,17 +185,20 @@ if ($mgr -ne $null) {
     }
 }
 "#;
-    let out = std::process::Command::new("powershell")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-Command",
-            script,
-        ])
-        .output()
-        .ok()?;
+    use std::os::windows::process::CommandExt;
+    let mut cmd = std::process::Command::new("powershell");
+    cmd.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-Command",
+        script,
+    ]);
+    // GUI-процесс без консоли: без CREATE_NO_WINDOW ребёнок открывает новое
+    // видимое окно консоли (Windows Terminal) — мигает на каждый запрос трека.
+    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    let out = cmd.output().ok()?;
     if !out.status.success() {
         return None;
     }
@@ -209,15 +212,18 @@ if ($mgr -ne $null) {
 
 #[cfg(target_os = "windows")]
 fn run_powershell(script: &str) -> Result<(), SkillError> {
-    let out = std::process::Command::new("powershell")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-Command",
-            script,
-        ])
+    use std::os::windows::process::CommandExt;
+    let mut cmd = std::process::Command::new("powershell");
+    cmd.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-Command",
+        script,
+    ]);
+    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW — см. current_track_title
+    let out = cmd
         .output()
         .map_err(|e| SkillError::Exec(format!("spawn powershell: {e}")))?;
     if !out.status.success() {

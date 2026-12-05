@@ -94,16 +94,16 @@ pub use stt::{
     set_openrouter_stt_enabled, set_openrouter_stt_model, set_wake_word, set_whisper_model,
     start_recording, stop_recording, validate_deepgram_key, validate_faster_whisper,
 };
-pub use system::{get_settings, system_info};
+pub use system::{get_settings, is_debug_build, system_info};
 pub use training::{
     set_training_battery_floor_pct, set_training_enabled, set_training_max_cpu_pct,
     set_training_min_examples, set_training_schedule,
 };
 pub use tts::{
-    emit_tts_wav, react_event, read_tts_bytes, reload_tts, set_openrouter_tts_enabled,
-    set_openrouter_tts_model, set_openrouter_tts_voice, set_piper_binary, set_piper_voice,
-    set_sovits_config, set_tts_enabled, set_tts_prosody, set_tts_provider, set_tts_volume,
-    speak_reaction, speak_text, synthesize_via_provider,
+    emit_tts_wav, react_event, read_tts_bytes, reload_tts, set_edge_tts_voice,
+    set_openrouter_tts_enabled, set_openrouter_tts_model, set_openrouter_tts_voice,
+    set_piper_binary, set_piper_voice, set_sovits_config, set_tts_enabled, set_tts_prosody,
+    set_tts_provider, set_tts_volume, speak_reaction, speak_text, synthesize_via_provider,
 };
 pub use vision::{
     enter_region_picker_mode, exit_region_picker_mode, vision_capture_full, vision_capture_region,

@@ -38,6 +38,7 @@ export interface MountOptions {
   height: number;
   /** Returns true when the calling effect has been torn down. */
   isDisposed: () => boolean;
+  quiet?:()=>boolean;
   /** Called once the Live2D model is ready so the caller can re-layout. */
   onModelReady: (info: ModelInfo) => void;
 }
@@ -64,6 +65,10 @@ export async function mountLive2DScene(
     return null;
   }
 
+  // Tracked outside `try` so a failed load (e.g. the Cubism framework
+  // start-up race under React StrictMode's double mount) removes its
+  // orphan canvas instead of pushing the working one out of view.
+  let createdApp: { destroy: (removeView?: boolean, opts?: object) => void } | null = null;
   try {
     const PIXI = await import("pixi.js");
     patchPixiUtilsUrl(PIXI);
@@ -89,6 +94,7 @@ export async function mountLive2DScene(
       autoDensity: true,
       resolution: window.devicePixelRatio || 1,
     });
+    createdApp = app;
     container.appendChild(app.view as unknown as Node);
 
     const model = await Live2DModel.from(modelUrl, {
@@ -343,7 +349,7 @@ export async function mountLive2DScene(
       // is active. Silent when TTS is disabled. The Rust side now
       // generates the line via LLM (mode-aware, multilingual) and
       // falls back to canned localized strings on timeout.
-      invoke("speak_reaction", { zone }).catch(() => {});
+      if(!opts.quiet?.())invoke("speak_reaction", { zone }).catch(() => {});
     };
     canvas.addEventListener("pointerdown", onPointerDown);
     canvas.addEventListener("pointerup", onPointerUp);
@@ -373,6 +379,11 @@ export async function mountLive2DScene(
     };
   } catch (err) {
     console.warn("[Live2D] failed to initialize:", err);
+    try {
+      createdApp?.destroy(true, { children: true });
+    } catch {
+      /* already torn down */
+    }
     return null;
   }
 }

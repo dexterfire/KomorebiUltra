@@ -112,13 +112,14 @@ pub use training::{
     set_training_max_cpu_pct, set_training_min_examples, set_training_schedule,
 };
 pub use tts::{
-    get_openrouter_tts_enabled, get_openrouter_tts_model, get_openrouter_tts_voice,
-    get_piper_binary, get_piper_voice, get_sovits_config, get_tts_enabled, get_tts_length_scale,
-    get_tts_noise_scale, get_tts_noise_w, get_tts_provider, set_openrouter_tts_enabled,
-    set_openrouter_tts_model, set_openrouter_tts_voice, set_piper_binary, set_piper_voice,
-    set_sovits_endpoint, set_sovits_prompt_lang, set_sovits_prompt_text, set_sovits_ref_audio,
-    set_sovits_speed, set_sovits_text_lang, set_tts_enabled, set_tts_length_scale,
-    set_tts_noise_scale, set_tts_noise_w, set_tts_provider, set_tts_volume,
+    get_edge_tts_voice, get_openrouter_tts_enabled, get_openrouter_tts_model,
+    get_openrouter_tts_voice, get_piper_binary, get_piper_voice, get_sovits_config,
+    get_tts_enabled, get_tts_length_scale, get_tts_noise_scale, get_tts_noise_w, get_tts_provider,
+    set_edge_tts_voice, set_openrouter_tts_enabled, set_openrouter_tts_model,
+    set_openrouter_tts_voice, set_piper_binary, set_piper_voice, set_sovits_endpoint,
+    set_sovits_prompt_lang, set_sovits_prompt_text, set_sovits_ref_audio, set_sovits_speed,
+    set_sovits_text_lang, set_tts_enabled, set_tts_length_scale, set_tts_noise_scale,
+    set_tts_noise_w, set_tts_provider, set_tts_volume,
 };
 pub use user::{
     clear_relationship_state, get_language, get_relationship_decay_enabled,
@@ -186,6 +187,7 @@ pub struct PublicSettings {
     pub openrouter_tts_enabled: bool,
     pub openrouter_tts_model: String,
     pub openrouter_tts_voice: String,
+    pub edge_tts_voice: String,
     pub openrouter_stt_enabled: bool,
     pub openrouter_stt_model: String,
     pub game_coach_enabled: bool,
@@ -278,6 +280,7 @@ pub fn public_snapshot(app: &AppHandle<Wry>) -> PublicSettings {
         openrouter_tts_enabled: tts::get_openrouter_tts_enabled(app),
         openrouter_tts_model: tts::get_openrouter_tts_model(app),
         openrouter_tts_voice: tts::get_openrouter_tts_voice(app),
+        edge_tts_voice: tts::get_edge_tts_voice(app),
         openrouter_stt_enabled: voice::get_openrouter_stt_enabled(app),
         openrouter_stt_model: voice::get_openrouter_stt_model(app),
         game_coach_enabled: game_coach::get_game_coach_enabled(app),

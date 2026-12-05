@@ -1,7 +1,7 @@
 //! Text-to-speech configuration: provider selection, Piper paths,
 //! prosody knobs, SoVITS endpoint, OpenRouter TTS, master volume.
 
-use super::defaults::{DEFAULT_OPENROUTER_TTS_MODEL, DEFAULT_OPENROUTER_TTS_VOICE};
+use super::defaults::{DEFAULT_EDGE_TTS_VOICE, DEFAULT_OPENROUTER_TTS_MODEL, DEFAULT_OPENROUTER_TTS_VOICE};
 use super::store::{
     get_bool, get_f64, read_string, write_bool, write_optional_f64, write_optional_string,
 };
@@ -28,6 +28,7 @@ const KEY_SOVITS_SPEED: &str = "sovits_speed";
 const KEY_OPENROUTER_TTS_ENABLED: &str = "openrouter_tts_enabled";
 const KEY_OPENROUTER_TTS_MODEL: &str = "openrouter_tts_model";
 const KEY_OPENROUTER_TTS_VOICE: &str = "openrouter_tts_voice";
+const KEY_EDGE_TTS_VOICE: &str = "edge_tts_voice";
 
 // --- Master TTS toggle + volume ------------------------------------------
 
@@ -57,7 +58,7 @@ pub fn get_tts_provider(app: &AppHandle<Wry>) -> String {
 pub fn set_tts_provider<R: Runtime>(app: &AppHandle<R>, provider: &str) -> Result<()> {
     // Sanity: only allow known providers.
     let p = match provider {
-        "piper" | "sovits" | "openrouter" => provider,
+        "piper" | "sovits" | "openrouter" | "edge" => provider,
         _ => "piper",
     };
     write_optional_string(app, KEY_TTS_PROVIDER, p)
@@ -193,4 +194,13 @@ pub fn get_openrouter_tts_voice(app: &AppHandle<Wry>) -> String {
 }
 pub fn set_openrouter_tts_voice<R: Runtime>(app: &AppHandle<R>, v: &str) -> Result<()> {
     write_optional_string(app, KEY_OPENROUTER_TTS_VOICE, v)
+}
+
+// --- Edge TTS (Microsoft Read Aloud) --------------------------------------
+
+pub fn get_edge_tts_voice(app: &AppHandle<Wry>) -> String {
+    read_string(app, KEY_EDGE_TTS_VOICE).unwrap_or_else(|| DEFAULT_EDGE_TTS_VOICE.to_string())
+}
+pub fn set_edge_tts_voice<R: Runtime>(app: &AppHandle<R>, v: &str) -> Result<()> {
+    write_optional_string(app, KEY_EDGE_TTS_VOICE, v)
 }

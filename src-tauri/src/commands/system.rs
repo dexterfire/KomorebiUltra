@@ -8,6 +8,22 @@ pub fn get_settings(app: AppHandle<Wry>) -> settings::PublicSettings {
     settings::public_snapshot(&app)
 }
 
+/// True when the binary was compiled with `debug_assertions` — i.e. a
+/// `tauri build --debug` / `tauri dev` build.
+///
+/// WHY: debug builds carry a fixed compiled version which can be older than
+/// the latest published release. The frontend's auto-updater cannot tell the
+/// difference by itself (a bundled debug build serves the frontend over
+/// `http://tauri.localhost`, which looks exactly like a production bundle), so
+/// it would download and install the release on every launch and then
+/// `relaunch()` itself — an endless install → relaunch → install loop that
+/// leaves the app running without a window. `src/updater.ts` uses this command
+/// to bail out on debug builds.
+#[tauri::command]
+pub fn is_debug_build() -> bool {
+    cfg!(debug_assertions)
+}
+
 /// Returns cached machine info so the settings page can show detected GPUs
 /// and let the user know whether local-LLM GPU offload is feasible.
 #[tauri::command]

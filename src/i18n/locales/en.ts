@@ -214,6 +214,7 @@ export const EN = {
   "settings.tts.provider.piper": "Piper (local, light)",
   "settings.tts.provider.sovits": "GPT-SoVITS (external)",
   "settings.tts.provider.openrouter": "OpenRouter (cloud)",
+  "settings.tts.provider.edge": "Edge (free, cloud)",
   "settings.tts.provider.tip_no_key": "Set the OpenRouter API key first",
   // SoVITS
   "settings.sovits.title": "GPT-SoVITS endpoint (external inference server)",
@@ -229,6 +230,8 @@ export const EN = {
   "settings.or_tts.model": "TTS model",
   "settings.or_tts.voice": "Voice",
   "settings.or_tts.hint": "Routes synthesis through OpenRouter using an audio-output-capable model. Piper still works as a local fallback when this provider is switched off.",
+  "settings.edge_tts.voice": "Voice",
+  "settings.edge_tts.hint": "Uses Microsoft Edge's free Read Aloud voices over the internet — no API key needed, but requires network access.",
   // Live2D
   "settings.live2d.label": "Avatar — Live2D model URL",
   "settings.live2d.placeholder": "https://.../model.model3.json or /live2d/.../model.model3.json",
@@ -340,6 +343,10 @@ export const EN = {
   "settings.imggen.steps": "Steps",
   "settings.imggen.negative": "Negative prompt (local / replicate)",
   "settings.imggen.negative.placeholder": "blurry, low quality",
+  "live2d.error.title": "Live2D model didn't load",
+  "live2d.error.hint":
+    "Check the model path under Settings → Live2D, or pick a different model.",
+  "listen.wake_hint": "Say “{word}” so I can hear you",
 };
 
 export type DictKey = keyof typeof EN;

@@ -15,12 +15,12 @@ export async function setTtsEnabled(enabled: boolean): Promise<void> {
   await invoke("set_tts_enabled", { enabled });
 }
 
-export async function speakText(text: string): Promise<void> {
-  await invoke("speak_text", { text });
+export async function speakText(text: string, localOnly = false, voiceChoice?:string, useMilaRoute = false): Promise<void> {
+  await invoke("speak_text", { text, localOnly, voiceChoice, useMilaRoute });
 }
 
 export async function setTtsProvider(
-  provider: "piper" | "sovits" | "openrouter",
+  provider: "piper" | "sovits" | "openrouter" | "edge",
 ): Promise<void> {
   await invoke("set_tts_provider", { provider });
 }
@@ -53,6 +53,12 @@ export async function setOpenRouterTtsModel(model: string): Promise<void> {
 
 export async function setOpenRouterTtsVoice(voice: string): Promise<void> {
   await invoke("set_openrouter_tts_voice", { voice });
+}
+
+// --- Edge (Microsoft Read Aloud) TTS --------------------------------------
+
+export async function setEdgeTtsVoice(voice: string): Promise<void> {
+  await invoke("set_edge_tts_voice", { voice });
 }
 
 // --- GPT-SoVITS -----------------------------------------------------------

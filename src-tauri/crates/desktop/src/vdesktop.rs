@@ -75,15 +75,21 @@ Start-Sleep -Milliseconds 30
 
 #[cfg(target_os = "windows")]
 fn run_powershell(script: &str) -> Result<(), DesktopError> {
-    let out = std::process::Command::new("powershell")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-Command",
-            script,
-        ])
+    use std::os::windows::process::CommandExt;
+    let mut cmd = std::process::Command::new("powershell");
+    cmd.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-Command",
+        script,
+    ]);
+    // Komorebi — GUI-приложение, у него нет своей консоли. Консольный ребёнок,
+    // запущенный без CREATE_NO_WINDOW, получает НОВОЕ видимое окно (Windows
+    // Terminal) — оно мигает при каждом переключении рабочего стола.
+    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    let out = cmd
         .output()
         .map_err(|e| DesktopError::Input(format!("spawn powershell: {e}")))?;
     if !out.status.success() {

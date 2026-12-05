@@ -2,6 +2,7 @@
 //! VAD/wake word arrive in Phase 2D.
 
 pub mod deepgram;
+pub mod edge_tts;
 pub mod faster_whisper;
 pub mod openrouter;
 pub mod sovits;

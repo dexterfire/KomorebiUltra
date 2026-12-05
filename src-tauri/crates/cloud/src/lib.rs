@@ -1,6 +1,10 @@
-//! OpenRouter cloud client (streaming chat completions via SSE).
-//!
-//! API reference: https://openrouter.ai/docs/api-reference/chat-completion
+//! Cloud client (streaming chat completions via SSE) targeting a local
+//! OmniRoute gateway (OpenAI/OpenRouter-compatible REST, see
+//! https://github.com/diegosouzapw/OmniRoute) instead of openrouter.ai
+//! directly. OmniRoute proxies 327+ providers behind one endpoint with
+//! auto-fallback, so the request/response shape below is unchanged from
+//! the original OpenRouter integration — only the base URL and default
+//! model ids moved.
 //!
 //! Security: the API key is never stored in this crate. Callers retrieve it
 //! from a secure store (Phase 1: tauri-plugin-store; Phase 3 hardening: OS keyring)
@@ -11,8 +15,26 @@ use komorebi_router::ChatMessage;
 use serde::{Deserialize, Serialize};
 use std::pin::Pin;
 
-pub const DEFAULT_MODEL: &str = "anthropic/claude-3.5-sonnet";
-const OPENROUTER_URL: &str = "https://openrouter.ai/api/v1/chat/completions";
+/// `auto/best-chat` is an OmniRoute Auto-Combo alias: it scores every
+/// configured provider on 16 live factors (success rate, latency, cost,
+/// circuit-breaker state, ...) per request and always resolves to
+/// whichever backing model is currently healthiest, rather than pinning
+/// this app to one vendor's model id.
+///
+/// Komorebi now defaults to its own `komorebi-chat` combo (priority
+/// fallback chain of fast free models, created in OmniRoute — see
+/// scripts/omniroute-combos.mjs). Benchmarked 2026-09-23: ~1-2.5 s per
+/// reply vs 24 s for `auto/best-chat`.
+pub const DEFAULT_MODEL: &str = "komorebi-chat";
+const OPENROUTER_URL: &str = "http://localhost:20128/v1/chat/completions";
+
+fn cloud_endpoint() -> String {
+    // Komorebi's optional local bridge. Default launches keep OmniRoute.
+    std::env::var("KOMOREBI_CLOUD_URL")
+        .ok()
+        .filter(|url| url.starts_with("http://127.0.0.1:") && url.ends_with("/v1/chat/completions"))
+        .unwrap_or_else(|| OPENROUTER_URL.into())
+}
 
 #[derive(thiserror::Error, Debug)]
 pub enum CloudError {
@@ -103,7 +125,7 @@ impl OpenRouterClient {
 
         let resp = self
             .http
-            .post(OPENROUTER_URL)
+            .post(cloud_endpoint())
             .bearer_auth(&self.api_key)
             .header("HTTP-Referer", &self.app_referer)
             .header("X-Title", &self.app_title)
@@ -144,7 +166,7 @@ impl OpenRouterClient {
         };
         let resp = self
             .http
-            .post(OPENROUTER_URL)
+            .post(cloud_endpoint())
             .bearer_auth(&self.api_key)
             .header("HTTP-Referer", &self.app_referer)
             .header("X-Title", &self.app_title)
@@ -210,7 +232,7 @@ impl OpenRouterClient {
         });
         let resp = self
             .http
-            .post(OPENROUTER_URL)
+            .post(cloud_endpoint())
             .bearer_auth(&self.api_key)
             .header("HTTP-Referer", &self.app_referer)
             .header("X-Title", &self.app_title)
@@ -273,7 +295,7 @@ impl OpenRouterClient {
         });
         let resp = self
             .http
-            .post(OPENROUTER_URL)
+            .post(cloud_endpoint())
             .bearer_auth(&self.api_key)
             .header("HTTP-Referer", &self.app_referer)
             .header("X-Title", &self.app_title)
@@ -313,7 +335,13 @@ impl OpenRouterClient {
 
 // --- Intent classification -------------------------------------------------
 
-pub const DEFAULT_CLASSIFIER_MODEL: &str = "meta-llama/llama-3.2-3b-instruct";
+/// `auto/best-fast` is the OmniRoute Auto-Combo alias for low-latency
+/// models — used for the skill classifier and quick reactions, which
+/// need a fast, cheap, JSON-stable response rather than top reasoning
+/// quality.
+/// Komorebi uses its own `komorebi-fast` combo: `auto/best-fast` leaked
+/// chain-of-thought into `content` and broke the JSON contract.
+pub const DEFAULT_CLASSIFIER_MODEL: &str = "komorebi-fast";
 
 /// Uses a small OpenRouter model to decide between `Local` and `Cloud`
 /// when the keyword router is inconclusive. Skill detection stays in the
@@ -359,7 +387,7 @@ impl CloudIntentClassifier {
         };
         let fut = self
             .http
-            .post(OPENROUTER_URL)
+            .post(cloud_endpoint())
             .bearer_auth(&self.api_key)
             .header("HTTP-Referer", "https://komorebi.svitix.com")
             .header("X-Title", "Komorebi")
@@ -507,7 +535,7 @@ impl CloudSkillClassifier {
         };
         let fut = self
             .http
-            .post(OPENROUTER_URL)
+            .post(cloud_endpoint())
             .bearer_auth(&self.api_key)
             .header("HTTP-Referer", "https://komorebi.svitix.com")
             .header("X-Title", "Komorebi")

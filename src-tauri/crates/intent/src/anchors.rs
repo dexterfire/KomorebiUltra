@@ -77,7 +77,32 @@ impl Intent {
     /// one-time embed at engine init.
     pub fn anchors(self) -> &'static [&'static str] {
         match self {
-            Intent::Chat => &[],
+            // Small talk / generic questions. These compete with the skill
+            // anchors so that short conversational phrases ("как дела",
+            // "всего") win as Chat instead of drifting into the nearest
+            // action intent (e.g. clipboard's "вставь").
+            Intent::Chat => &[
+                "привет",
+                "как дела",
+                "как ты",
+                "что нового",
+                "спасибо",
+                "пока",
+                "всего хорошего",
+                "расскажи что-нибудь",
+                "как тебя зовут",
+                "что ты умеешь",
+                "мне скучно",
+                "давай поговорим",
+                "hello",
+                "how are you",
+                "what's up",
+                "thanks",
+                "tell me something",
+                "привіт",
+                "як справи",
+                "дякую",
+            ],
             Intent::Weather => &[
                 "какая сегодня погода",
                 "погода в Киеве",

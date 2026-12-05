@@ -17,11 +17,15 @@ export default function AvatarStage({
   zoom = 1,
   offsetX = 0,
   offsetY = 0,
+  onHover,
+  quiet = false,
 }: {
   modelUrl: string | null;
   zoom?: number;
   offsetX?: number;
   offsetY?: number;
+  onHover?:(value:boolean)=>void;
+  quiet?:boolean;
 }) {
   const [size, setSize] = useState(() => ({
     w: window.innerWidth,
@@ -55,7 +59,7 @@ export default function AvatarStage({
       // Throttle drag reactions: at most one every 12 s so a long drag
       // session doesn't spam TTS.
       const now = performance.now();
-      if (now - lastDragReactRef.current > 12_000) {
+      if (!quiet && now - lastDragReactRef.current > 12_000) {
         lastDragReactRef.current = now;
         void invoke("react_event", { kind: "drag" }).catch(() => {});
       }
@@ -79,6 +83,8 @@ export default function AvatarStage({
     <div
       className="interactive"
       onPointerDown={startDrag}
+      onPointerEnter={()=>onHover?.(true)}
+      onPointerLeave={()=>onHover?.(false)}
       style={{
         position: "absolute",
         left: "50%",
@@ -100,6 +106,7 @@ export default function AvatarStage({
           zoom={zoom}
           offsetX={offsetX}
           offsetY={offsetY}
+          quiet={quiet}
         />
       ) : (
         <AnimatedPlaceholder />
