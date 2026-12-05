@@ -19,6 +19,8 @@ import {
   startRecording,
   stopRecording,
 } from "./api";
+import { invoke } from "@tauri-apps/api/core";
+import { milaDiag } from "./milaDiag";
 import { lipSync } from "./lipsync";
 import { logSelfEcho, speakingState, type UtteranceSpeaking } from "./speakingState";
 import { vadMonitor } from "./vad";
@@ -28,8 +30,9 @@ interface ControllerOpts {
   getInputDevice?: () => string | null;
   onSpeechStart?: () => void;
   onSpeechEnd?: () => void;
-  onTranscript?: (text: string, endedAt: number) => void;
+  onTranscript?: (text: string, endedAt: number, overlappedPlayback: boolean, echoReduced: boolean) => void;
   cohostActive?: () => boolean;
+  commandsOnly?: () => boolean;
   onIgnored?: (text: string, reason: "wake-word" | "empty") => void;
   onError?: (err: unknown) => void;
 }
@@ -38,8 +41,11 @@ export class ListenController {
   private unsubscribe: (() => void) | null = null;
   private opts: ControllerOpts;
   private recording = false;
+  private commandRecognition = false;
+  private recordingCommandsOnly = false;
   /** Whether her playback overlapped the current recording (Self-echo log). */
   private utterance: UtteranceSpeaking | null = null;
+  private echoStart: number | null = null;
 
   constructor(opts: ControllerOpts) {
     this.opts = opts;
@@ -80,15 +86,23 @@ export class ListenController {
   private async onStart(): Promise<void> {
     // Sample before barge-in stops her voice: a recording that started
     // during playback counts as speaking.
-    if (!this.recording) this.utterance = speakingState.beginUtterance();
-    // Barge-in: kill any current TTS + generation so the assistant listens.
-    lipSync.stop();
-    cancelGeneration().catch(() => {});
+    if (!this.recording) {
+      this.utterance = speakingState.beginUtterance();
+      this.echoStart = this.opts.cohostActive?.() ? vadMonitor.beginEchoCapture() : null;
+    }
+    // Stream co-host speech is hands-free and does not interrupt playback.
+    if (!this.opts.cohostActive?.()) {
+      lipSync.stop();
+      cancelGeneration().catch(() => {});
+    }
     this.opts.onSpeechStart?.();
 
     if (this.recording) return;
+    const commandsOnly=!!this.opts.commandsOnly?.();
+    if(commandsOnly&&this.commandRecognition)return;
     try {
       await startRecording();
+      this.recordingCommandsOnly=commandsOnly;
       this.recording = true;
     } catch (err) {
       this.recording = false;
@@ -104,14 +118,31 @@ export class ListenController {
     const utterance = this.utterance;
     this.utterance = null;
     const cohost=this.opts.cohostActive?.();
+    const commandsOnly=this.recordingCommandsOnly||!!this.opts.commandsOnly?.();
+    if(commandsOnly)this.commandRecognition=true;
     try {
-      if(cohost&&utterance?.wasSpeaking()){
+      const overlapped = !!utterance?.wasSpeaking();
+      const useReducedMic = !!cohost && overlapped;
+      const pcm = useReducedMic ? vadMonitor.takeEchoCapture(this.echoStart) : [];
+      this.echoStart = null;
+      let raw: string;
+      if (useReducedMic) {
         await cancelRecording();
+        if (pcm.length < 3200) {
+          milaDiag("mode-input","overlap-no-aec");
+          this.opts.onIgnored?.("", "empty");
+          return;
+        }
+        raw = await invoke<string>("mila_transcribe_overlap",{pcm,localOnly:true});
+      } else {
+        raw = await stopRecording(!!cohost,commandsOnly);
+      }
+      const text = raw.trim();
+      if (useReducedMic && utterance?.matchesPlayback(text)) {
+        milaDiag("mode-input","echo-filtered");
         this.opts.onIgnored?.("", "empty");
         return;
       }
-      const raw = await stopRecording(!!cohost);
-      const text = raw.trim();
       if (!text) {
         this.opts.onIgnored?.("", "empty");
         return;
@@ -125,10 +156,10 @@ export class ListenController {
         this.opts.onIgnored?.(text, "wake-word");
         return;
       }
-      this.opts.onTranscript?.(gated, endedAt);
+      this.opts.onTranscript?.(gated, endedAt, !!cohost && overlapped, useReducedMic);
     } catch (err) {
       this.opts.onError?.(err);
-    }
+    }finally{if(commandsOnly)this.commandRecognition=false;}
   }
 }
 

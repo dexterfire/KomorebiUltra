@@ -68,8 +68,8 @@ export async function startRecording(): Promise<void> {
   await invoke("start_recording");
 }
 
-export async function stopRecording(milaMode = false): Promise<string> {
-  return invoke<string>("stop_recording", { milaMode });
+export async function stopRecording(milaMode = false, commandsOnly = false): Promise<string> {
+  return invoke<string>("stop_recording", { milaMode, commandsOnly });
 }
 
 export async function cancelRecording(): Promise<void> {

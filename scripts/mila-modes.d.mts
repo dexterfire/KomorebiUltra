@@ -1,0 +1,17 @@
+export type MilaMode="quiet"|"active"|"chat-game"|"host-game";
+export type MilaVoiceAction=MilaMode|"neutral"|"lively"|"chat-off"|"chat-on"|"game-comment"|"host-only"|"chat-roundup";
+export function isMilaVoiceAction(value:unknown):value is MilaVoiceAction;
+export function parseSplitMilaMode(input:string):MilaMode|null;
+export function wantsGameComment(input:string, alias:string, allowNoAlias?:boolean):boolean;
+export const milaModes: readonly MilaMode[];
+export function isMilaMode(value:unknown):value is MilaMode;
+export function modeAllowsMic(mode:MilaMode):boolean;
+export function modeAllowsChat(mode:MilaMode):boolean;
+export function modeAllowsVision(mode:MilaMode):boolean;
+export const milaScreenRange: Readonly<{min:number;max:number;step:number;initial:number}>;
+export function clampMilaScreenSeconds(input:unknown):number;
+export function milaInitiativeMs(mode:MilaMode,kind:"game"|"chat",screenSeconds?:number):number;
+export function milaScreenDue(mode:MilaMode,seconds:number,now:number,lastAttempt:number,lastSpoken:number):boolean;
+export function modeAllowsAmbient(mode:MilaMode):boolean;
+export function parseMilaMode(input:string):MilaVoiceAction|null;
+export function parseAddressedMode(input:string, alias:string):MilaVoiceAction|null;

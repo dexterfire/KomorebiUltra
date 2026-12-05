@@ -91,14 +91,19 @@ pub fn set_edge_tts_voice(app: AppHandle<Wry>, voice: String) -> Result<(), Stri
 }
 
 #[tauri::command]
-pub async fn speak_text(app: AppHandle<Wry>, text: String, local_only: Option<bool>, voice_choice: Option<String>, use_mila_route: Option<bool>) -> Result<(), String> {
+pub async fn speak_text(app: AppHandle<Wry>, text: String, local_only: Option<bool>, voice_choice: Option<String>, use_mila_route: Option<bool>, receipt:Option<String>) -> Result<(), String> {
     if text.trim().is_empty() {
         return Ok(());
     }
-    if use_mila_route.unwrap_or(false) {
+    let mila_reply=use_mila_route.unwrap_or(false);
+    let cloud_voice=matches!(voice_choice.as_deref(),Some("gemini-leda"|"edge-svetlana"));
+    let receipt=receipt.filter(|s|s.len()<=72&&s.chars().all(|c|c.is_ascii_alphanumeric()||c=='-'));
+    if mila_reply {
         let clean=crate::chat::speak::sanitize_for_tts(&text);
-        if let Some(wav)=crate::mila_providers::speak_selected(&app,&clean).await?{
-            emit_tts_wav(&app,&wav);return Ok(());
+        match crate::mila_providers::speak_selected(&app,&clean).await {
+            Ok(Some(wav))=>{tracing::info!("Mila reply audio ready (custom)");emit_tts_wav_event(&app,&wav,"mila:tts-play", receipt.as_deref(),Some(&clean));return Ok(());}
+            Ok(None)=>{},
+            Err(_)=>tracing::warn!("Mila custom TTS unavailable; using the selected voice preset"),
         }
     }
     let wav = if let Some(choice)=voice_choice.as_deref() {
@@ -106,7 +111,7 @@ pub async fn speak_text(app: AppHandle<Wry>, text: String, local_only: Option<bo
         if clean.is_empty(){return Ok(());}
         if clean.chars().count()>360{return Err("Mila voice text is too long".into());}
         tokio::time::timeout(std::time::Duration::from_secs(23),mila_preset_voice(&app,&clean,choice))
-            .await.map_err(|_|"Mila voice timed out".to_string())?
+            .await.unwrap_or_else(|_|Err("Mila voice timed out".to_string()))
     } else if local_only.unwrap_or(false) {
         let clean=crate::chat::speak::sanitize_for_tts(&text);
         if clean.is_empty(){return Ok(());}
@@ -114,6 +119,34 @@ pub async fn speak_text(app: AppHandle<Wry>, text: String, local_only: Option<bo
     } else {
         synthesize_via_provider(&app, &text).await
     };
+    if use_mila_route.unwrap_or(false) {
+        if let Ok(Some(ref audio))=wav {
+            tracing::info!("Mila reply audio ready (preset)");
+            emit_tts_wav_event(&app,audio,"mila:tts-play", receipt.as_deref(),Some(&text));
+            return Ok(());
+        }
+        if cloud_voice {
+            tracing::warn!("All Mila cloud voices unavailable; trying neural CPU voice");
+            let clean=crate::chat::speak::sanitize_for_tts(&text);
+            for choice in ["silero-vika","piper-irina"]{
+                if let Ok(Ok(Some(audio)))=tokio::time::timeout(std::time::Duration::from_secs(8),mila_preset_voice(&app,&clean,choice)).await {
+                    tracing::info!(%choice,"Mila reply audio ready (neural local fallback)");
+                    emit_tts_wav_event(&app,&audio,"mila:tts-play", receipt.as_deref(),Some(&clean));return Ok(());
+                }
+            }
+            return Err("No tested cloud or neural local voice replied".to_string());
+        }
+        #[cfg(windows)]
+        {
+            tracing::warn!("Mila preset voice unavailable; using local speech");
+            let clean=crate::chat::speak::sanitize_for_tts(&text);
+            if let Ok(audio)=sapi_irina(&clean).await {
+                tracing::info!("Mila reply audio ready (local fallback)");
+                emit_tts_wav_event(&app,&audio,"mila:tts-play", receipt.as_deref(),Some(&clean));
+                return Ok(());
+            }
+        }
+    }
     match wav {
         Ok(Some(wav)) => {
             emit_tts_wav(&app, &wav);
@@ -136,7 +169,7 @@ fn mila_model_file(choice:&str)->Option<&'static str>{
 
 #[tauri::command]
 pub fn mila_voice_presets(app: AppHandle<Wry>) -> Vec<String> {
-    let mut ids=vec!["gemini-leda".to_string(),"edge-svetlana".to_string()];
+    let mut ids=vec!["gemini-leda".to_string(),"edge-svetlana".to_string(),"silero-vika".to_string()];
     #[cfg(windows)]
     ids.push("windows-irina".to_string());
     if let Ok(d)=app.path().app_data_dir(){
@@ -163,6 +196,13 @@ async fn mila_preset_voice(app:&AppHandle<Wry>, text:&str, choice:&str)->Result<
         return voice.synthesize(text).await.map(Some).map_err(|e|e.to_string());
     }
     match choice {
+        "silero-vika"=>{
+            let res=reqwest::Client::builder().no_proxy().timeout(std::time::Duration::from_secs(6)).build().map_err(|e|e.to_string())?
+                .post("http://127.0.0.1:20744/tts").json(&serde_json::json!({"text":text})).send().await.map_err(|_|"Silero CPU voice unavailable".to_string())?.error_for_status().map_err(|_|"Silero CPU voice unavailable".to_string())?;
+            let wav=res.bytes().await.map_err(|_|"Silero CPU voice unavailable".to_string())?;
+            if wav.len()<45||wav.len()>4*1024*1024||&wav[..4]!=b"RIFF"||&wav[8..12]!=b"WAVE"{return Err("Silero response is not a valid WAV".into());}
+            Ok(Some(wav.to_vec()))
+        }
         "gemini-leda"=>{
             let Some(sovits)=app.try_state::<komorebi_voice::sovits::SoVitsTts>() else {return Ok(None);};
             sovits.synthesize(text).await.map(Some).map_err(|e|e.to_string())
@@ -381,7 +421,8 @@ async fn synthesize_piper(
 /// Writes the WAV to a temp file and emits the file path. The frontend
 /// reads the bytes via `read_tts_bytes` → Blob → object URL, which goes
 /// through the native media pipeline (no base64 data URL, no asset: proto).
-pub fn emit_tts_wav(app: &AppHandle<Wry>, wav: &[u8]) {
+pub fn emit_tts_wav(app: &AppHandle<Wry>, wav: &[u8]) { emit_tts_wav_event(app,wav,"tts:play",None,None); }
+fn emit_tts_wav_event(app: &AppHandle<Wry>, wav: &[u8], event: &str, receipt:Option<&str>, reference:Option<&str>) {
     use tauri::Emitter;
     let dir = std::env::temp_dir().join("komorebi-tts");
     if let Err(e) = std::fs::create_dir_all(&dir) {
@@ -391,7 +432,9 @@ pub fn emit_tts_wav(app: &AppHandle<Wry>, wav: &[u8]) {
     // Best-effort cleanup of older files (keep dir small).
     if let Ok(entries) = std::fs::read_dir(&dir) {
         for entry in entries.flatten() {
-            let _ = std::fs::remove_file(entry.path());
+            let old=entry.metadata().ok().and_then(|m|m.modified().ok()).and_then(|m|m.elapsed().ok()).is_some_and(|age|age.as_secs()>120);
+            let ours=entry.file_name().to_str().is_some_and(|s|s.starts_with("tts-")&&s.ends_with(".wav"));
+            if old&&ours{let _=std::fs::remove_file(entry.path());}
         }
     }
     let fname = format!(
@@ -407,7 +450,8 @@ pub fn emit_tts_wav(app: &AppHandle<Wry>, wav: &[u8]) {
         return;
     }
     let path_str = path.to_string_lossy().to_string();
-    if let Err(e) = app.emit("tts:play", path_str) {
+    let sent=if event=="mila:tts-play" {app.emit(event,serde_json::json!({"path":path_str,"receipt":receipt,"text":reference.map(crate::chat::speak::sanitize_for_tts)}))}else{app.emit(event,path_str)};
+    if let Err(e) = sent {
         tracing::warn!(?e, "failed to emit tts:play");
     }
 }

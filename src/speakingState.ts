@@ -12,6 +12,15 @@ export const SPEAKING_GRACE_MS = 500;
 export interface UtteranceSpeaking {
   /** True if her playback overlapped this recording at any point. */
   wasSpeaking(): boolean;
+  matchesPlayback(text: string): boolean;
+}
+
+const words = (value: string) => (value.toLocaleLowerCase("ru").replace(/ё/g,"е").match(/[\p{L}\p{N}]+/gu) ?? []).join(" ");
+export function overlapsSpokenText(input: string, references: readonly string[]): boolean {
+  const clean = words(input);
+  if (!clean) return false;
+  const forms = (text: string) => text.replace(/(^| )мило(?= |$)/gu, "$1мила");
+  return references.some((reference) => (" " + forms(words(reference)) + " ").includes(" " + forms(clean) + " "));
 }
 
 export class SpeakingState {
@@ -19,15 +28,22 @@ export class SpeakingState {
   private lastEndAt: number | null = null;
   /** Bumped on every playback start, to detect starts mid-recording. */
   private startCount = 0;
+  private references: Array<{ index:number; text:string }> = [];
   private readonly now: () => number;
 
   constructor(now: () => number = () => performance.now()) {
     this.now = now;
   }
 
-  playbackStarted(): void {
+  playbackStarted(reference = ""): void {
     this.playing = true;
     this.startCount++;
+    this.references.push({index:this.startCount,text:reference});
+    this.references = this.references.slice(-8);
+  }
+
+  updatePlaybackReference(reference: string): void {
+    if (this.playing && this.references.length) this.references[this.references.length - 1].text = reference;
   }
 
   playbackEnded(): void {
@@ -46,8 +62,8 @@ export class SpeakingState {
     const atStart = this.isSpeaking();
     const startsBefore = this.startCount;
     return {
-      wasSpeaking: () =>
-        atStart || this.startCount !== startsBefore || this.isSpeaking(),
+      wasSpeaking: () => atStart || this.startCount !== startsBefore || this.isSpeaking(),
+      matchesPlayback: (text) => overlapsSpokenText(text,this.references.filter(r=>r.index>startsBefore||(atStart&&r.index===startsBefore)).map(r=>r.text)),
     };
   }
 }

@@ -15,8 +15,8 @@ export async function setTtsEnabled(enabled: boolean): Promise<void> {
   await invoke("set_tts_enabled", { enabled });
 }
 
-export async function speakText(text: string, localOnly = false, voiceChoice?:string, useMilaRoute = false): Promise<void> {
-  await invoke("speak_text", { text, localOnly, voiceChoice, useMilaRoute });
+export async function speakText(text: string, localOnly = false, voiceChoice?:string, useMilaRoute = false, receipt?:string): Promise<void> {
+  await invoke("speak_text", { text, localOnly, voiceChoice, useMilaRoute, receipt });
 }
 
 export async function setTtsProvider(

@@ -5,7 +5,7 @@ Exposes exactly what `crates/voice/src/faster_whisper.rs` needs:
   POST /v1/audio/transcriptions      -> multipart: file, model, [language]
 
 Run (uses the Open WebUI venv, which already has faster-whisper + CUDA):
-  E:\\MyApps\\openwebui-venv\\Scripts\\python.exe scripts\\faster_whisper_server.py
+  python scripts/faster_whisper_server.py
 Env overrides: FW_MODEL (default Systran/faster-whisper-large-v3),
 FW_DEVICE (cuda|cpu), FW_COMPUTE (float16|int8), FW_PORT (8000).
 """

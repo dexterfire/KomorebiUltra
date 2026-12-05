@@ -6,6 +6,7 @@ import InputField from "./components/InputField";
 import ModelWizard from "./components/ModelWizard";
 import RegionPicker from "./components/RegionPicker";
 import SettingsPanel from "./components/SettingsPanel";
+import { milaDiag } from "./milaDiag";
 import { ToastHost, toast } from "./components/Toast";
 import TopBar from './components/TopBar';
 import { speakText as playMilaVoice } from "./api/tts";
@@ -42,6 +43,8 @@ import {
 } from "./api";
 import { useHotkeys } from "./hooks/useHotkeys";
 import { useMilaLive } from "./hooks/useMilaLive";
+import MilaReaction from "./components/MilaReaction";
+import { isMilaMode, modeAllowsChat, modeAllowsMic, modeAllowsVision, type MilaMode, type MilaVoiceAction } from "../scripts/mila-modes.mjs";
 import { useTtsAudio } from "./hooks/useTtsAudio";
 import { useTransientBubbles } from "./hooks/useTransientBubbles";
 import { useChatStream, type LastTurn, type Route } from "./hooks/useChatStream";
@@ -51,7 +54,8 @@ import { useListenController } from "./hooks/useListenController";
 
 export default function App() {
   // ── UI panels ──────────────────────────────────────────────────────
-  const [inputOpen, setInputOpen] = useState(true);
+  const [inputOpen, setInputOpen] = useState(()=>(localStorage.getItem("komorebi.inputOpen")??(localStorage.getItem("komorebi.mila.approvedGame")?"no":"yes"))==="yes");
+  useEffect(()=>{localStorage.setItem("komorebi.inputOpen",inputOpen?"yes":"no");},[inputOpen]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -185,10 +189,14 @@ export default function App() {
 
   useTransientBubbles({ activeIdRef, setBubbleText, bubbleTimer });
 
-  const liveVoice=useMilaLive();
+  const [milaMode,setMilaMode]=useState<MilaMode>(()=>{const x=localStorage.getItem("komorebi.mila.mode");return isMilaMode(x)?x:x==="chat"?"chat-game":"active";});
+  const [milaNeutral,setMilaNeutral]=useState(()=>localStorage.getItem("komorebi.mila.neutral")==="yes"||localStorage.getItem("komorebi.mila.mode")==="neutral");
+  const modeRx=useRef<(mode:MilaVoiceAction)=>void>(()=>{});
+  const liveVoice=useMilaLive(next=>modeRx.current(next));
   const [milaMicMuted,setMilaMicMuted]=useState(false);
   const voiceSample="Так, вот это поворот! Слева кто-то шевелится. Ну что, рискнём?";
   const voiceCatalog=[
+    {id:"silero-vika",label:"Silero · Вика",group:"Локально, без квоты",detail:"Нейросетевой русский голос на CPU; резерв после облака."},
     {id:"piper-irina",label:"Piper · Ирина",group:"Локально, без квоты",detail:"Нейросетевой голос на процессоре."},
     {id:"piper-dmitri",label:"Piper · Дмитрий",group:"Локально, без квоты",detail:"Нейросетевой мужской голос."},
     {id:"piper-denis",label:"Piper · Денис",group:"Локально, без квоты",detail:"Нейросетевой мужской голос."},
@@ -199,7 +207,14 @@ export default function App() {
   ];
   const [voiceIds,setVoiceIds]=useState<string[]>([]);
   useEffect(()=>{void invoke<string[]>("mila_voice_presets").then(setVoiceIds).catch(()=>{});},[]);
-  const [voiceId,setVoiceId]=useState(()=>localStorage.getItem("komorebi.mila.voice")||"piper-irina");
+  const [voiceId,setVoiceId]=useState(()=>{
+    const old=localStorage.getItem("komorebi.mila.voice");
+    if(!localStorage.getItem("komorebi.mila.cloudVoiceRestored.v1")){
+      localStorage.setItem("komorebi.mila.cloudVoiceRestored.v1","yes");
+      localStorage.setItem("komorebi.mila.voice","gemini-leda");return "gemini-leda";
+    }
+    return old||"gemini-leda";
+  });
   const actualVoice=voiceIds.includes(voiceId)?voiceId:(voiceIds.includes("piper-irina")?"piper-irina":voiceIds[0]);
   const chooseVoice=(id:string)=>{if(voiceIds.includes(id)){setVoiceId(id);localStorage.setItem("komorebi.mila.voice",id);}};
   const [voicePreviewBusy,setVoicePreviewBusy]=useState(false);
@@ -212,9 +227,9 @@ export default function App() {
     catch{setVoicePreviewStatus("Этот голос сейчас недоступен. Выбери другой.");}
     finally{setVoicePreviewBusy(false);}
   };
-  const mila = useMila({activeIdRef, liveVoice:liveVoice.enabled, canCommentLive:liveVoice.canComment, gameContextLive:liveVoice.gameContext, voiceChoice:actualVoice, previewingVoice:voicePreviewBusy, stopMic:()=>{void setListenEnabled(false).then(refreshSettings);}, show: (text) => { setUserEcho(null); setBubbleText(text); scheduleBubbleHide(5500); }});
+  const mila = useMila({mode:milaMode,neutral:milaNeutral,onMode:next=>modeRx.current(next),activeIdRef, liveVoice:liveVoice.enabled, canCommentLive:liveVoice.canComment, gameContextLive:liveVoice.gameContext, voiceChoice:actualVoice, previewingVoice:voicePreviewBusy, stopMic:()=>{void setListenEnabled(false).then(refreshSettings);}, show: (text) => { setUserEcho(null); setBubbleText(text); scheduleBubbleHide(5500); }});
   const { listening, heardHint } = useListenController({
-    cohost: { active: mila.active, host: mila.host, voiceBusy: mila.voiceBusy },
+    cohost: { active: mila.active, commandsOnly: !modeAllowsMic(milaMode), host: mila.host, voiceBusy: mila.voiceBusy },
     settings: (liveVoice.enabled || milaMicMuted || !mila.active) && settings ? {...settings, listen_enabled:false, auto_listen:false} : settings,
     settingsRef,
     refreshSettings,
@@ -475,20 +490,118 @@ export default function App() {
   };
   const wanted=(key:string,initial:boolean)=>{const a=localStorage.getItem("komorebi.mila.quick."+key);return a===null?initial:a==="yes";};
   const remember=(key:string,flag:boolean)=>localStorage.setItem("komorebi.mila.quick."+key,flag?"yes":"no");
+  const startMila=async()=>{
+    if(mila.arming||mila.active)return;
+    const micWanted=wanted("mic",true);
+    if(!localStorage.getItem("komorebi.mila.localMicDefault.v1")){
+      remember("live",false);localStorage.setItem("komorebi.mila.localMicDefault.v1","yes");
+    }
+    setMilaMicMuted(!micWanted);
+    if(micWanted&&modeAllowsMic(milaMode)&&wanted("live",true)&&!liveVoice.enabled)void liveVoice.start(mila.alias,settings?.audio_input_device,milaMode,milaNeutral,settings?.audio_output_device);
+    const started=await mila.arm();
+    if(!started){if(micWanted)liveVoice.stop();return;}
+    if(modeAllowsChat(milaMode)&&wanted("chat",true))await mila.setChatEnabled(true);
+    if(started.window&&wanted("game",false)&&modeAllowsVision(milaMode)&&localStorage.getItem("komorebi.mila.approvedGame")===
+       JSON.stringify([started.window.title,started.window.process]))await mila.confirmVision(true,started.window);
+  };
   const turnMila=async()=>{
     if(mila.arming)return;
     if(mila.active){
       setMilaMicMuted(true);liveVoice.stop();await mila.stop();return;
     }
-    const micWanted=wanted("mic",true);
-    setMilaMicMuted(!micWanted);
-    if(micWanted&&!liveVoice.enabled)void liveVoice.start(mila.alias,settings?.audio_input_device);
-    const started=await mila.arm();
-    if(!started){if(micWanted)liveVoice.stop();return;}
-    if(wanted("chat",true))await mila.setChatEnabled(true);
-    if(started.window&&wanted("game",false)&&localStorage.getItem("komorebi.mila.approvedGame")===
-       JSON.stringify([started.window.title,started.window.process]))await mila.confirmVision(true,started.window);
+    await startMila();
   };
+  const bootstrap=useRef(false);
+  useEffect(()=>{
+    if(bootstrap.current||!settings)return;
+    bootstrap.current=true;
+    if(wanted("session",Boolean(localStorage.getItem("komorebi.mila.approvedGame"))))void startMila();
+    // Resume exactly once, after persisted settings have loaded.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[settings]);
+  useEffect(()=>{
+    if(!mila.active||mila.vision||!wanted("game",false)||!modeAllowsVision(milaMode))return;
+    let approved:unknown;
+    try{approved=JSON.parse(localStorage.getItem("komorebi.mila.approvedGame")||"null");}catch{return;}
+    if(!Array.isArray(approved)||approved.length!==2||approved.some(x=>typeof x!=="string"))return;
+    const [title,process]=approved as [string,string];
+    const restore=()=>{if(wanted("game",false))void mila.restoreGame(title,process);};
+    restore();
+    const id=window.setInterval(restore,2500);
+    return ()=>window.clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[mila.active,mila.vision,milaMode]);
+  useEffect(()=>{
+    // Use the ordinary ASR path if the saved mic is on and Live is off or
+    // couldn't open from auto-start. Do not retry Live in a loop.
+    if(mila.active&&!milaMicMuted&&wanted("mic",true)
+       &&!liveVoice.enabled&&settings&&!settings.listen_enabled){
+      void setListenEnabled(true).then(refreshSettings).catch(()=>{});
+    }
+  },[mila.active,milaMode,milaMicMuted,liveVoice.enabled,settings,refreshSettings]);
+  const selectedAudio=useRef<string|undefined>(undefined);
+  useEffect(()=>{
+    if(!settings)return;
+    const selection=JSON.stringify([settings.audio_input_device,settings.audio_output_device]);
+    const changed=selectedAudio.current!==undefined&&selectedAudio.current!==selection;
+    selectedAudio.current=selection;
+    if(!changed||!liveVoice.enabled)return;
+    liveVoice.stop();
+    const id=window.setTimeout(()=>{if(wanted("session",false)&&wanted("mic",true)&&wanted("live",true)&&modeAllowsMic(milaMode))void liveVoice.start(mila.alias,settings.audio_input_device,milaMode,milaNeutral,settings.audio_output_device);},600);
+    return ()=>window.clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[settings?.audio_input_device,settings?.audio_output_device]);
+  const turnMilaLive=()=>{
+    if(!mila.active||!modeAllowsMic(milaMode))return;
+    if(liveVoice.enabled){remember("live",false);liveVoice.stop();}
+    else {remember("live",true);remember("mic",true);setMilaMicMuted(false);void liveVoice.start(mila.alias,settings?.audio_input_device,milaMode,milaNeutral,settings?.audio_output_device);}
+  };
+  useEffect(()=>{milaDiag("mode-active",milaMode);},[milaMode]);
+  const applyMilaMode=(next:MilaVoiceAction)=>{
+    milaDiag("voice-command",next);
+    if(next==="chat-roundup"){
+      if(modeAllowsChat(milaMode))mila.requestRoundup();
+      else toast.info("Чат отключён в режиме «Стример и игра».");
+      return;
+    }
+    if(next==="game-comment"){if(modeAllowsMic(milaMode))mila.requestGame();return;}
+    if(next==="chat-on"||next==="chat-off"){
+      if(next==="chat-on"&&!modeAllowsChat(milaMode)){toast.info("Верни «Стандартный», чтобы включить чат.");return;}
+      void mila.setChatEnabled(next==="chat-on");toast.info(next==="chat-on"?"Мила отвечает чату":"Мила не отвечает чату");return;
+    }
+    if(next==="neutral"||next==="lively"){
+      const neutral=next==="neutral";
+      if(neutral===milaNeutral)return;
+      localStorage.setItem("komorebi.mila.neutral",neutral?"yes":"no");
+      if(localStorage.getItem("komorebi.mila.mode")==="neutral")localStorage.setItem("komorebi.mila.mode",milaMode);
+      setMilaNeutral(neutral);
+      if(liveVoice.enabled){liveVoice.stop();window.setTimeout(()=>{if(wanted("session",false)&&wanted("mic",true))void liveVoice.start(mila.alias,settings?.audio_input_device,milaMode,neutral,settings?.audio_output_device);},550);}
+      toast.info(neutral?"Мила: нейтральный тон":"Мила: обычный тон");return;
+    }
+    if(next==="host-only")next="host-game";
+    if(!modeAllowsChat(next))void mila.setChatEnabled(false,false,next);
+    else if(!mila.chat&&wanted("chat",true))void mila.setChatEnabled(true,false,next);
+    {
+      if(localStorage.getItem("komorebi.mila.approvedGame")){
+        remember("game",true);
+        try{const [title,process]=JSON.parse(localStorage.getItem("komorebi.mila.approvedGame")||"[]");
+          if(typeof title==="string"&&typeof process==="string"&&!mila.vision)void mila.restoreGame(title,process);
+        }catch{/* Keep the existing approval untouched. */}
+      }
+    }
+    if(next===milaMode){milaDiag("mode-active",milaMode);toast.info("Мила: "+({quiet:"Потише",active:"Стандартный","chat-game":"Чат и игра","host-game":"Стример и игра"}[next]));return;}
+    localStorage.setItem("komorebi.mila.mode",next);setMilaMode(next);
+    if(!modeAllowsMic(next)){
+      setMilaMicMuted(false);remember("mic",true);
+      liveVoice.stopAfterPlayback(()=>localStorage.getItem("komorebi.mila.mode")==="chat-game");
+      void setListenEnabled(true).then(refreshSettings).catch(()=>{});
+    }else if(!modeAllowsMic(milaMode)){
+      setMilaMicMuted(!wanted("mic",true));
+      if(wanted("mic",true)&&wanted("live",true))void liveVoice.start(mila.alias,settings?.audio_input_device,next,milaNeutral,settings?.audio_output_device);
+    }
+    toast.info("Мила: "+({quiet:"Потише",active:"Стандартный","chat-game":"Чат и игра","host-game":"Стример и игра"}[next]));
+  };
+  modeRx.current=applyMilaMode;
   const turnMilaMic=()=>{
     if(!mila.active)return;
     if(liveVoice.enabled||Boolean(settings?.listen_enabled)){
@@ -498,11 +611,14 @@ export default function App() {
       void setListenEnabled(false).then(refreshSettings).catch(()=>toast.info("Микрофон Милы выключен в этом сеансе."));
 
     }else{
-      remember("mic",true);setMilaMicMuted(false);void liveVoice.start(mila.alias,settings?.audio_input_device);
+      remember("mic",true);setMilaMicMuted(false);
+      if(modeAllowsMic(milaMode)&&wanted("live",true))void liveVoice.start(mila.alias,settings?.audio_input_device,milaMode,milaNeutral,settings?.audio_output_device);
+      else void setListenEnabled(true).then(refreshSettings);
     }
   };
   const turnMilaGame=async()=>{
     if(!mila.active)return;
+    if(!modeAllowsVision(milaMode)){toast.info("Чтобы изменить режим, скажи «Мила, чат и игра» или «Мила, комментируй активнее».");return;}
     if(mila.vision){
       remember("game",false);await mila.confirmVision(false);return;
     }
@@ -514,10 +630,15 @@ export default function App() {
       localStorage.setItem("komorebi.mila.approvedGame",JSON.stringify([target.title,target.process]));
     }
   };
-  const turnMilaChat=()=>{remember("chat",!mila.chat);void mila.setChatEnabled(!mila.chat);};
+  const turnMilaChat=()=>{
+    if(!modeAllowsChat(milaMode)){toast.info("Чат отключён в режиме «Стример и игра».");return;}
+    remember("chat",!mila.chat);void mila.setChatEnabled(!mila.chat);
+  };
   const streamMode=mila.active||mila.arming;
   const quickMic=!milaMicMuted&&(liveVoice.enabled||(mila.active&&Boolean(settings?.listen_enabled)));
-  const liveHears=liveVoice.enabled&&/слышу речь|распознаю/u.test(liveVoice.status.toLocaleLowerCase("ru"));
+  const liveHears=liveVoice.enabled&&/слышу речь|новую реплику слушаю/u.test(liveVoice.status);
+  const milaThinking=mila.thinking||/transcribing/i.test(userEcho??"")||
+    (liveVoice.enabled&&/распознаю|имя распознано|готовлю ответ/u.test(liveVoice.status));
   const handleReset = async () => {
     await cancelGeneration();
     await resetChat();
@@ -553,6 +674,8 @@ export default function App() {
         mode={talkingNow?"speaking":liveHears||heardHint?"listening":"idle"} busy={mila.arming}
         settingsOpen={milaPanelOpen} onSession={()=>void turnMila()} onMic={turnMilaMic}
         onGame={()=>void turnMilaGame()} onChat={turnMilaChat} onSettings={()=>setMilaPanelOpen(x=>!x)} />
+      {mila.active&&<MilaReaction listening={liveHears||heardHint} thinking={milaThinking}
+        speaking={talkingNow} text={liveVoice.enabled?liveVoice.replyText:bubbleText} />}
       {!streamMode&&<ChatBubble
         text={bubbleText}
         route={route}
@@ -604,7 +727,7 @@ export default function App() {
         onSettingsChanged={refreshSettings}
         settings={settings}
       />
-      <MilaPanel controlledOpen={milaPanelOpen} onOpenChange={setMilaPanelOpen} providerSettings={<MilaProviderControls />} mila={mila} liveVoice={liveVoice} localTts={!!actualVoice&&/^(piper|windows)-/.test(actualVoice)} voiceChoices={voiceCatalog.filter(v=>voiceIds.includes(v.id))} voiceId={actualVoice} onVoiceChange={chooseVoice} onVoicePreview={(id)=>void previewVoice(id)} voicePreviewBusy={voicePreviewBusy} voicePreviewStatus={voicePreviewStatus} voiceSample={voiceSample} onGameTest={mila.testGame} gameTestBusy={mila.gameTestBusy} gameResult={mila.gameResult} inputName={settings?.audio_input_device} mic={Boolean(settings?.listen_enabled)} onMic={handleToggleListen} />
+      <MilaPanel controlledOpen={milaPanelOpen} onOpenChange={setMilaPanelOpen} providerSettings={<MilaProviderControls />} mila={mila} liveVoice={liveVoice} mode={milaMode} neutral={milaNeutral} onToggleSession={()=>void turnMila()} onToggleLive={turnMilaLive} localTts={!!actualVoice&&/^(piper|windows|silero)-/.test(actualVoice)} voiceChoices={voiceCatalog.filter(v=>voiceIds.includes(v.id))} voiceId={actualVoice} onVoiceChange={chooseVoice} onVoicePreview={(id)=>void previewVoice(id)} voicePreviewBusy={voicePreviewBusy} voicePreviewStatus={voicePreviewStatus} voiceSample={voiceSample} onGameTest={mila.testGame} gameTestBusy={mila.gameTestBusy} gameResult={mila.gameResult} inputName={settings?.audio_input_device} outputName={settings?.audio_output_device} onAudioChanged={refreshSettings} onFullSettings={()=>{setMilaPanelOpen(false);setWizardOpen(false);setSettingsOpen(true);}} mic={quickMic} onMic={turnMilaMic} />
       {!streamMode&&avatarHover&&<TopBar
         mode={settings?.mode ?? "auto"}
         hasKey={settings?.has_openrouter_key ?? false}

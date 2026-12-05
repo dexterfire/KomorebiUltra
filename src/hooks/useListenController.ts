@@ -14,7 +14,7 @@ import { setListenEnabled, type PublicSettings } from "../api";
  * and the `heardHint` flag (briefly true while VAD is detecting speech).
  */
 export function useListenController(opts: {
-  cohost?: { active: boolean; host: (text:string, endedAt:number) => boolean; voiceBusy: (kind:'start'|'end'|'done') => void };
+  cohost?: { active: boolean; commandsOnly?: boolean; host: (text:string, endedAt:number, overlappedPlayback?: boolean, echoReduced?: boolean) => boolean; voiceBusy: (kind:'start'|'end'|'done') => void };
   settings: PublicSettings | null;
   settingsRef: MutableRefObject<PublicSettings | null>;
   refreshSettings: () => void;
@@ -55,24 +55,27 @@ export function useListenController(opts: {
     if (!controllerRef.current) {
       controllerRef.current = new ListenController({
         cohostActive: () => !!cohost.current?.active,
+        commandsOnly: () => !!cohost.current?.active&&!!cohost.current?.commandsOnly,
         getWakeWord: () => cohost.current?.active ? null : (settingsRef.current?.wake_word ?? null),
         getInputDevice: () =>
           settingsRef.current?.audio_input_device ?? null,
         onSpeechStart: () => {
           if (cohost.current?.active) cohost.current.voiceBusy('start');
+          if(cohost.current?.commandsOnly)return;
           setHeardHint(true);
           avatarState.setListening(true);
-          setBubbleText(null);
+          if (!cohost.current?.active) setBubbleText(null);
           setUserEcho("🎙 Listening…");
         },
         onSpeechEnd: () => {
           if (cohost.current?.active) cohost.current.voiceBusy('end');
+          if(cohost.current?.commandsOnly)return;
           setHeardHint(false);
           avatarState.setListening(false);
           setUserEcho("⏳ Transcribing…");
         },
-        onTranscript: (text, endedAt) => {
-          if (cohost.current?.host(text, endedAt)) { setUserEcho(null); return; }
+        onTranscript: (text, endedAt, overlappedPlayback, echoReduced) => {
+          if (cohost.current?.host(text, endedAt, overlappedPlayback, echoReduced)||cohost.current?.commandsOnly) { setUserEcho(null); return; }
           // Route the transcript through the normal chat pipeline so the
           // rest of the UI (route badge, streaming tokens) works
           // identically to keyboard input.

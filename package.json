@@ -10,7 +10,7 @@
     "tauri": "tauri",
     "lint": "eslint \"src/**/*.{ts,tsx}\"",
     "typecheck": "tsc -b",
-    "test": "vitest run",
+    "test": "vitest run src && node --test \"scripts/mila-*.test.mjs\"",
     "fetch:piper": "node scripts/fetch-piper.mjs"
   },
   "dependencies": {

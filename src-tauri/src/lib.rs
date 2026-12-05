@@ -17,6 +17,7 @@ mod relationship;
 mod settings;
 mod shortcuts;
 mod startup;
+mod window_placement;
 mod sysctx;
 mod tools;
 mod tray;
@@ -137,11 +138,17 @@ pub fn run() {
             // chat
             commands::chat::send_message,
             mila::mila_arm,
+            window_placement::mila_placement_enabled,
+            window_placement::mila_placement_set,
             mila_providers::mila_provider_state,
             mila_providers::mila_provider_test,
             mila_providers::mila_provider_save,
             mila::mila_confirm_game,
+            mila::mila_diag,
             mila::mila_turn,
+            mila::mila_vk_read,
+            mila::mila_chat_recent_vk,
+            mila::mila_restore_game,
             mila::mila_chat_feed,
             mila::mila_chat_poll,
             commands::chat::cancel_generation,
@@ -188,6 +195,7 @@ pub fn run() {
             commands::stt::set_whisper_model,
             commands::stt::start_recording,
             commands::stt::stop_recording,
+            commands::stt::mila_transcribe_overlap,
             commands::stt::cancel_recording,
             commands::stt::arm_recorder,
             commands::stt::disarm_recorder,

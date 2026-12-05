@@ -9,6 +9,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { logSelfEcho, speakingState } from "./speakingState";
+import { milaDiag } from "./milaDiag";
 
 type Listener = (level: number) => void;
 
@@ -32,6 +33,8 @@ class LipSyncBus {
   private volume = 1;
   /** True between a successful play() and its end/stop (Self-echo log). */
   private playbackLive = false;
+  private milaPlayback = false;
+  private milaReceipt?:string;
 
   subscribe(cb: Listener): () => void {
     this.listeners.add(cb);
@@ -55,7 +58,7 @@ class LipSyncBus {
     }
   }
 
-  async play(payload: string): Promise<void> {
+  async play(payload: string, milaPlayback=false, receipt?:string, reference?:string): Promise<void> {
     // Payload is now a file path (temp WAV) emitted by `emit_tts_wav`.
     // De-dup against the same path arriving twice within a short window.
     const key = payload;
@@ -68,7 +71,10 @@ class LipSyncBus {
 
     const token = ++this.playToken;
     // Next chunk of the same reply: she is still speaking while it loads.
+    if(this.milaPlayback){this.endPlayback("stopped");}
     this.halt();
+    this.milaPlayback=milaPlayback;
+    this.milaReceipt=receipt;
 
     // Read bytes via Tauri IPC (raw u8 Response, no JSON/base64 overhead).
     let bytes: ArrayBuffer;
@@ -173,13 +179,19 @@ class LipSyncBus {
     }
     if (this.el === el && !el.ended && !this.playbackLive) {
       this.playbackLive = true;
-      speakingState.playbackStarted();
+      speakingState.playbackStarted(reference);
       logSelfEcho("playback-start");
+      if(this.milaPlayback)milaDiag("playback","started");
     }
     this.startLoop();
   }
 
   private endPlayback(reason: "ended" | "error" | "stopped"): void {
+    if(this.milaPlayback){
+      milaDiag("playback",reason);this.milaPlayback=false;
+      if(this.milaReceipt)window.dispatchEvent(new CustomEvent("mila-audio-result",{detail:{receipt:this.milaReceipt,ended:reason==="ended"}}));
+      this.milaReceipt=undefined;
+    }
     if (!this.playbackLive) return;
     this.playbackLive = false;
     speakingState.playbackEnded();
