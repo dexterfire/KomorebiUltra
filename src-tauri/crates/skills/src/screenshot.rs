@@ -73,8 +73,13 @@ $bmp.Save('{}', [System.Drawing.Imaging.ImageFormat]::Png);
 $g.Dispose(); $bmp.Dispose();"#,
         path.display().to_string().replace('\'', "''")
     );
-    let status = Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+    use std::os::windows::process::CommandExt;
+    let mut cmd = Command::new("powershell");
+    cmd.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
+    // Без CREATE_NO_WINDOW скриншот из GUI-приложения открывает видимое окно
+    // консоли (Windows Terminal) на каждый снимок.
+    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    let status = cmd
         .status()
         .map_err(|e| SkillError::Exec(format!("powershell: {e}")))?;
     if !status.success() {

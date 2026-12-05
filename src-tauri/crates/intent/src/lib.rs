@@ -52,7 +52,7 @@ pub const DEFAULT_ACCEPT_THRESHOLD: f32 = 0.55;
 pub const SKILL_ACCEPT_THRESHOLD: f32 = 0.62;
 
 /// The engine. Holds the loaded model + pre-computed anchor embeddings
-/// for every non-`Chat` intent.
+/// for every intent (including `Chat`).
 pub struct IntentEngine {
     model: Mutex<TextEmbedding>,
     /// Parallel arrays: `intents[i]` corresponds to `anchor_embeds[i]`,
@@ -76,10 +76,12 @@ impl IntentEngine {
         )
         .context("failed to initialize fastembed text-embedding model")?;
 
-        // Pre-compute anchor embeddings for every skill intent.
-        let mut intents = Vec::with_capacity(Intent::SKILL_INTENTS.len());
-        let mut anchor_embeds = Vec::with_capacity(Intent::SKILL_INTENTS.len());
-        for &intent in Intent::SKILL_INTENTS {
+        // Pre-compute anchor embeddings for Chat plus every skill intent.
+        // Chat competes in the ranking so small talk isn't forced into
+        // the closest action intent.
+        let mut intents = Vec::with_capacity(Intent::SKILL_INTENTS.len() + 1);
+        let mut anchor_embeds = Vec::with_capacity(Intent::SKILL_INTENTS.len() + 1);
+        for &intent in std::iter::once(&Intent::Chat).chain(Intent::SKILL_INTENTS) {
             let phrases = intent.anchors();
             if phrases.is_empty() {
                 continue;
@@ -142,7 +144,8 @@ impl IntentEngine {
     pub fn best_above(&self, query: &str, threshold: f32) -> Result<Option<IntentMatch>> {
         let mut all = self.classify(query)?;
         if let Some(top) = all.drain(..).next() {
-            if top.score >= threshold {
+            // Chat winning means "no action intent" for every caller.
+            if top.intent != Intent::Chat && top.score >= threshold {
                 return Ok(Some(top));
             }
         }

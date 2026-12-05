@@ -128,29 +128,8 @@ impl PiperTts {
 }
 
 async fn synthesize(cfg: &PiperConfig, text: &str) -> Result<Vec<u8>, TtsError> {
-    // DIAGNOSTIC: dump the exact bytes we hand to Piper so we can compare
-    // against a known-good manual invocation. Also save to a temp file so
-    // it can be re-fed to Piper outside the app.
     let bytes = text.as_bytes();
-    let dump_path = std::env::temp_dir().join("komorebi-tts-last-input.txt");
-    let _ = std::fs::write(&dump_path, bytes);
-    let head: Vec<String> = bytes.iter().take(32).map(|b| format!("{b:02X}")).collect();
-    let tail: Vec<String> = bytes
-        .iter()
-        .rev()
-        .take(16)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .map(|b| format!("{b:02X}"))
-        .collect();
-    tracing::info!(
-        len = bytes.len(),
-        head = %head.join(" "),
-        tail = %tail.join(" "),
-        dump = %dump_path.display(),
-        "piper stdin bytes"
-    );
+    tracing::debug!(len=bytes.len(),"Piper input length");
 
     tracing::info!(
         binary = %cfg.binary.display(),

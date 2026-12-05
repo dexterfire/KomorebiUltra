@@ -6,6 +6,8 @@
 // canonical CDN so first-run with a remote model just works out of the
 // box. Resolves with `true` on success.
 
+import { patchCubismCoreMemory } from "./cubismCorePatch";
+
 export type Runtime = "cubism2" | "cubism4";
 
 export function detectRuntime(modelUrl: string): Runtime {
@@ -36,7 +38,10 @@ export function ensureRuntime(runtime: Runtime): Promise<boolean> {
       Live2DCubismCore?: unknown;
       Live2D?: unknown;
     };
-    if (runtime === "cubism4" && w.Live2DCubismCore) return true;
+    if (runtime === "cubism4" && w.Live2DCubismCore) {
+      patchCubismCoreMemory();
+      return true;
+    }
     if (runtime === "cubism2" && w.Live2D) return true;
 
     const sources =
@@ -58,7 +63,12 @@ export function ensureRuntime(runtime: Runtime): Promise<boolean> {
           ? !!(window as unknown as { Live2DCubismCore?: unknown })
               .Live2DCubismCore
           : !!(window as unknown as { Live2D?: unknown }).Live2D;
-      if (loaded) return true;
+      if (loaded) {
+        // Cubism Core 4.2+ needs the compatibility shim before the framework
+        // starts up — see cubismCorePatch.ts.
+        if (runtime === "cubism4") patchCubismCoreMemory();
+        return true;
+      }
     }
     return false;
   })();

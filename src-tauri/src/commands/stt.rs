@@ -24,8 +24,24 @@ pub fn start_recording(
 pub async fn stop_recording(
     app: AppHandle<Wry>,
     recorder: State<'_, komorebi_voice::stt::Recorder>,
+    mila_mode: Option<bool>,
 ) -> Result<String, String> {
     let samples = recorder.stop().map_err(|e| e.to_string())?;
+    if mila_mode.unwrap_or(false) {
+        let n=samples.len().min(30*16_000);
+        let mut wav=Vec::with_capacity(n*2+44);
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&((n*2+36) as u32).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16_u32.to_le_bytes());
+        for v in [1_u16,1_u16] {wav.extend_from_slice(&v.to_le_bytes());}
+        for v in [16000_u32,32000_u32] {wav.extend_from_slice(&v.to_le_bytes());}
+        for v in [2_u16,16_u16] {wav.extend_from_slice(&v.to_le_bytes());}
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&((n*2) as u32).to_le_bytes());
+        for x in &samples[..n] {wav.extend_from_slice(&((x.clamp(-1.0,1.0)*32767.0) as i16).to_le_bytes());}
+        if let Some(words)=crate::mila_providers::transcribe_selected(&app,&wav).await? {return Ok(words);}
+    }
 
     // Provider selection priority (first enabled wins):
     //   1. Deepgram (cloud, cheapest realtime)
@@ -81,6 +97,22 @@ pub fn cancel_recording(recorder: State<'_, komorebi_voice::stt::Recorder>) -> R
     // Stop without transcribing; ignore EmptyRecording / NotRecording.
     let _ = recorder.stop();
     Ok(())
+}
+
+/// Keep the mic stream open with a pre-roll buffer while hands-free
+/// listening is on, so utterances aren't clipped at the start.
+#[tauri::command]
+pub fn arm_recorder(
+    app: AppHandle<Wry>,
+    recorder: State<'_, komorebi_voice::stt::Recorder>,
+) -> Result<(), String> {
+    let device = settings::get_audio_input(&app);
+    recorder.arm(device).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn disarm_recorder(recorder: State<'_, komorebi_voice::stt::Recorder>) -> Result<(), String> {
+    recorder.disarm().map_err(|e| e.to_string())
 }
 
 #[tauri::command]

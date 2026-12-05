@@ -33,11 +33,13 @@ use tauri::{AppHandle, Emitter, Wry};
 
 const POLL_SECS: u64 = 30;
 const COOLDOWN_SECS: u64 = 75;
-const VISION_TIMEOUT_SECS: u64 = 15;
+const VISION_TIMEOUT_SECS: u64 = 30;
 const TEXT_TIMEOUT_SECS: u64 = 8;
-/// Both paths request short hints (~80 tokens). The text path uses the
-/// same budget so the local LLM doesn't ramble.
-const HINT_MAX_TOKENS: u32 = 80;
+/// Both paths request short hints. 80 tokens is not enough for reasoning
+/// models routed through OmniRoute: they spend the whole budget on
+/// deliberation and return empty content (upstream 502). 250 leaves room
+/// for the reasoning trace *plus* a one-sentence hint.
+const HINT_MAX_TOKENS: u32 = 250;
 
 const COACH_SYSTEM: &str = "You are a friendly co-op gaming coach. \
 You speak the user's language. You never lie about what you cannot see. \

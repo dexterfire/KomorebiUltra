@@ -51,26 +51,26 @@ pub fn set_llm_gpu_layers(app: AppHandle<Wry>, layers: Option<i64>) -> Result<()
     settings::set_gpu_layers(&app, layers).map_err(|e| e.to_string())
 }
 
-/// Fetches the OpenRouter model catalog using the configured API key so
-/// the settings page can offer a search/autocomplete picker. Returns a
-/// pruned list — only id + name + context_length + pricing — to keep the
-/// payload small.
+/// Fetches the model catalog from the local OmniRoute gateway using the
+/// configured API key so the settings page can offer a search/autocomplete
+/// picker. Returns a pruned list — only id + name + context_length +
+/// pricing — to keep the payload small.
 #[tauri::command]
 pub async fn list_openrouter_models(app: AppHandle<Wry>) -> Result<serde_json::Value, String> {
     let key = settings::get_openrouter_key(&app)
-        .ok_or_else(|| "OpenRouter API key is not set.".to_string())?;
+        .ok_or_else(|| "OmniRoute API key is not set.".to_string())?;
     let client = reqwest::Client::builder()
         .user_agent(concat!("komorebi/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|e| e.to_string())?;
     let resp = client
-        .get("https://openrouter.ai/api/v1/models")
+        .get("http://localhost:20128/v1/models")
         .bearer_auth(&key)
         .send()
         .await
         .map_err(|e| e.to_string())?;
     if !resp.status().is_success() {
-        return Err(format!("openrouter: {}", resp.status()));
+        return Err(format!("omniroute: {}", resp.status()));
     }
     let body: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
     let list = body
@@ -81,9 +81,13 @@ pub async fn list_openrouter_models(app: AppHandle<Wry>) -> Result<serde_json::V
     let pruned: Vec<_> = list
         .into_iter()
         .map(|m| {
+            // OmniRoute's catalog doesn't carry OpenRouter's `name`/
+            // `pricing`/`architecture` fields; fall back to `id` for the
+            // display name so the picker still shows something useful.
+            let name = m.get("name").cloned().unwrap_or_else(|| m["id"].clone());
             serde_json::json!({
                 "id": m.get("id"),
-                "name": m.get("name"),
+                "name": name,
                 "context_length": m.get("context_length"),
                 "pricing": m.get("pricing"),
                 "architecture": m.get("architecture"),

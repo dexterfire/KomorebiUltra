@@ -143,43 +143,43 @@ pub(super) async fn run_generation(
             } else {
                 intent.command
             };
-            emit(
-                &app,
-                ChatEventOut::Started {
-                    id: id.clone(),
-                    route: "skill".into(),
-                },
-            );
             let reply = match service.skills.dispatch_named(&intent.skill, &cmd).await {
-                Ok(r) => r.text,
+                Ok(r) => Some(r.text),
                 Err(komorebi_skills::SkillError::NotApplicable) => {
                     // The named skill couldn't parse the rephrased command;
                     // fall back to the registry's own keyword dispatch.
-                    match service.skills.dispatch(&prompt).await {
-                        Ok(r) => r.text,
-                        Err(_) => "Skill couldn't run that. Try rephrasing.".into(),
-                    }
+                    service.skills.dispatch(&prompt).await.ok().map(|r| r.text)
                 }
-                Err(komorebi_skills::SkillError::Exec(m)) => {
-                    format!("Skill failed: {m}")
-                }
+                Err(komorebi_skills::SkillError::Exec(m)) => Some(format!("Skill failed: {m}")),
             };
-            emit(
-                &app,
-                ChatEventOut::Token {
-                    id: id.clone(),
-                    text: reply.clone(),
-                },
-            );
-            emit(
-                &app,
-                ChatEventOut::Done {
-                    id,
-                    full_text: reply.clone(),
-                },
-            );
-            maybe_speak(&app, reply).await;
-            return Ok(());
+            if let Some(reply) = reply {
+                emit(
+                    &app,
+                    ChatEventOut::Started {
+                        id: id.clone(),
+                        route: "skill".into(),
+                    },
+                );
+                emit(
+                    &app,
+                    ChatEventOut::Token {
+                        id: id.clone(),
+                        text: reply.clone(),
+                    },
+                );
+                emit(
+                    &app,
+                    ChatEventOut::Done {
+                        id,
+                        full_text: reply.clone(),
+                    },
+                );
+                maybe_speak(&app, reply).await;
+                return Ok(());
+            }
+            // No skill could handle it — the classifier misfired on what is
+            // really conversation. Answer with the LLM instead of an error.
+            tracing::info!(skill = %intent.skill, "skill not applicable; falling back to chat");
         }
         // Local/Cloud routing decision. Cloud classifier (when keyed) is
         // more accurate for the "should this be heavy or light?" call;

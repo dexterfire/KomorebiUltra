@@ -16,7 +16,12 @@ pub(crate) fn run(
     toggle_input: Shortcut,
     vision_region: Shortcut,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    app.global_shortcut().register(toggle_input)?;
+    // Alt+Space is often already taken (PowerToys Run, another launcher);
+    // a busy hotkey must not abort startup — the input box stays reachable
+    // by clicking the avatar / tray.
+    if let Err(e) = app.global_shortcut().register(toggle_input) {
+        tracing::warn!(?e, "failed to register Alt+Space hotkey (already in use?)");
+    }
     if let Err(e) = app.global_shortcut().register(vision_region) {
         tracing::warn!(?e, "failed to register Alt+V hotkey");
     }
@@ -59,7 +64,8 @@ pub(crate) fn run(
     // the embedding model (cache dir exists), warm it up in the
     // background. Otherwise stay dormant — the model is opt-in and
     // only fetched when the user explicitly invokes `intent_load`.
-    if let Ok(data_dir) = app.path().app_data_dir() {
+    // The dedicated cloud launch does not need the local embedding model.
+    if let (None, Ok(data_dir)) = (std::env::var_os("KOMOREBI_CLOUD_URL"), app.path().app_data_dir()) {
         let intent_cache = data_dir.join("intent");
         if intent_cache.exists()
             && std::fs::read_dir(&intent_cache)

@@ -14,13 +14,15 @@ export default function ProviderSection({ settings, refresh }: Props) {
   const provider = (settings?.tts_provider ?? "piper") as
     | "piper"
     | "sovits"
-    | "openrouter";
+    | "openrouter"
+    | "edge";
   const hasKey = settings?.has_openrouter_key ?? false;
 
   const options = [
     ["piper", t("settings.tts.provider.piper"), true],
     ["sovits", t("settings.tts.provider.sovits"), true],
     ["openrouter", t("settings.tts.provider.openrouter"), hasKey],
+    ["edge", t("settings.tts.provider.edge"), true],
   ] as const;
 
   return (

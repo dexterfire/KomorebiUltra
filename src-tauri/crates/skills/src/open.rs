@@ -98,8 +98,14 @@ impl Skill for OpenSkill {
 fn launch_app(app: &str) -> Result<(), SkillError> {
     // `cmd /C start "" <app>` resolves App Paths (so "notepad", "calc",
     // "msedge" all work) and doesn't keep a console window attached.
-    let status = std::process::Command::new("cmd")
-        .args(["/C", "start", "", app])
+    use std::os::windows::process::CommandExt;
+    let mut cmd = std::process::Command::new("cmd");
+    cmd.args(["/C", "start", "", app]);
+    // `start` сам создаёт окно только для консольных целей; но сам cmd.exe,
+    // запущенный из GUI без CREATE_NO_WINDOW, получает своё видимое окно
+    // консоли — именно оно мигает при каждом «открой X».
+    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    let status = cmd
         .status()
         .map_err(|e| SkillError::Exec(format!("spawn cmd: {e}")))?;
     if !status.success() {

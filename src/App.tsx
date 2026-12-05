@@ -1,12 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import AvatarStage from "./components/AvatarStage";
+import MilaQuickControls from "./components/MilaQuickControls";
 import ChatBubble from "./components/ChatBubble";
 import InputField from "./components/InputField";
 import ModelWizard from "./components/ModelWizard";
 import RegionPicker from "./components/RegionPicker";
 import SettingsPanel from "./components/SettingsPanel";
 import { ToastHost, toast } from "./components/Toast";
-import TopBar from "./components/TopBar";
+import TopBar from './components/TopBar';
+import { speakText as playMilaVoice } from "./api/tts";
+import { speakingState as milaSpeakingState } from "./speakingState";
+import MilaProviderSettings from "./components/MilaProviderSettings";
+import {useMilaProviderSettings} from "./hooks/useMilaProviderSettings";
+import MilaPanel from './components/MilaPanel';
+import { useMila } from './hooks/useMila';
 import { exit as tauriExit } from "@tauri-apps/plugin-process";
 import { invoke } from "@tauri-apps/api/core";
 import { avatarState } from "./avatarState";
@@ -34,6 +41,7 @@ import {
   type ScreenInfo,
 } from "./api";
 import { useHotkeys } from "./hooks/useHotkeys";
+import { useMilaLive } from "./hooks/useMilaLive";
 import { useTtsAudio } from "./hooks/useTtsAudio";
 import { useTransientBubbles } from "./hooks/useTransientBubbles";
 import { useChatStream, type LastTurn, type Route } from "./hooks/useChatStream";
@@ -177,8 +185,37 @@ export default function App() {
 
   useTransientBubbles({ activeIdRef, setBubbleText, bubbleTimer });
 
+  const liveVoice=useMilaLive();
+  const [milaMicMuted,setMilaMicMuted]=useState(false);
+  const voiceSample="Так, вот это поворот! Слева кто-то шевелится. Ну что, рискнём?";
+  const voiceCatalog=[
+    {id:"piper-irina",label:"Piper · Ирина",group:"Локально, без квоты",detail:"Нейросетевой голос на процессоре."},
+    {id:"piper-dmitri",label:"Piper · Дмитрий",group:"Локально, без квоты",detail:"Нейросетевой мужской голос."},
+    {id:"piper-denis",label:"Piper · Денис",group:"Локально, без квоты",detail:"Нейросетевой мужской голос."},
+    {id:"piper-ruslan",label:"Piper · Руслан",group:"Локально, без квоты",detail:"Нейросетевой мужской голос."},
+    {id:"windows-irina",label:"Windows · Ирина",group:"Локально, без квоты",detail:"Самый лёгкий вариант, более синтетическая интонация."},
+    {id:"edge-svetlana",label:"Edge · Светлана",group:"Через интернет",detail:"Не расходует квоту Gemini, зависит от доступа к Microsoft."},
+    {id:"gemini-leda",label:"Gemini · Leda",group:"Через интернет",detail:"Расходует квоту облачной озвучки Gemini."},
+  ];
+  const [voiceIds,setVoiceIds]=useState<string[]>([]);
+  useEffect(()=>{void invoke<string[]>("mila_voice_presets").then(setVoiceIds).catch(()=>{});},[]);
+  const [voiceId,setVoiceId]=useState(()=>localStorage.getItem("komorebi.mila.voice")||"piper-irina");
+  const actualVoice=voiceIds.includes(voiceId)?voiceId:(voiceIds.includes("piper-irina")?"piper-irina":voiceIds[0]);
+  const chooseVoice=(id:string)=>{if(voiceIds.includes(id)){setVoiceId(id);localStorage.setItem("komorebi.mila.voice",id);}};
+  const [voicePreviewBusy,setVoicePreviewBusy]=useState(false);
+  const [voicePreviewStatus,setVoicePreviewStatus]=useState("");
+  const previewVoice=async(id:string)=>{
+    if(!voiceIds.includes(id)||voicePreviewBusy)return;
+    if(milaSpeakingState.isSpeaking()||(liveVoice.enabled&&!liveVoice.canComment())){setVoicePreviewStatus("Дождись паузы и повтори пробу.");return;}
+    setVoicePreviewBusy(true);setVoicePreviewStatus("Готовлю пробу голоса…");
+    try{await playMilaVoice(voiceSample,false,id);setVoicePreviewStatus("Проба готова.");}
+    catch{setVoicePreviewStatus("Этот голос сейчас недоступен. Выбери другой.");}
+    finally{setVoicePreviewBusy(false);}
+  };
+  const mila = useMila({activeIdRef, liveVoice:liveVoice.enabled, canCommentLive:liveVoice.canComment, gameContextLive:liveVoice.gameContext, voiceChoice:actualVoice, previewingVoice:voicePreviewBusy, stopMic:()=>{void setListenEnabled(false).then(refreshSettings);}, show: (text) => { setUserEcho(null); setBubbleText(text); scheduleBubbleHide(5500); }});
   const { listening, heardHint } = useListenController({
-    settings,
+    cohost: { active: mila.active, host: mila.host, voiceBusy: mila.voiceBusy },
+    settings: (liveVoice.enabled || milaMicMuted || !mila.active) && settings ? {...settings, listen_enabled:false, auto_listen:false} : settings,
     settingsRef,
     refreshSettings,
     handleSubmitRef,
@@ -423,6 +460,64 @@ export default function App() {
   const handleVisionImage = (prompt: string, pngBase64: string) =>
     runVision("🖼 image", prompt, () => visionWithImage(prompt, pngBase64));
 
+  const [milaPanelOpen,setMilaPanelOpen]=useState(false);
+  const [avatarHover,setAvatarHover]=useState(false);
+  const hideTimer=useRef<number|undefined>(undefined);
+  const [talkingNow,setTalkingNow]=useState(false);
+  useEffect(()=>{
+    const tick=window.setInterval(()=>setTalkingNow(milaSpeakingState.isSpeaking()),120);
+    return ()=>{window.clearInterval(tick);if(hideTimer.current!==undefined)window.clearTimeout(hideTimer.current);};
+  },[]);
+  const updateHover=(on:boolean)=>{
+    if(hideTimer.current!==undefined)window.clearTimeout(hideTimer.current);
+    if(on)setAvatarHover(true);
+    else hideTimer.current=window.setTimeout(()=>setAvatarHover(false),240);
+  };
+  const wanted=(key:string,initial:boolean)=>{const a=localStorage.getItem("komorebi.mila.quick."+key);return a===null?initial:a==="yes";};
+  const remember=(key:string,flag:boolean)=>localStorage.setItem("komorebi.mila.quick."+key,flag?"yes":"no");
+  const turnMila=async()=>{
+    if(mila.arming)return;
+    if(mila.active){
+      setMilaMicMuted(true);liveVoice.stop();await mila.stop();return;
+    }
+    const micWanted=wanted("mic",true);
+    setMilaMicMuted(!micWanted);
+    if(micWanted&&!liveVoice.enabled)void liveVoice.start(mila.alias,settings?.audio_input_device);
+    const started=await mila.arm();
+    if(!started){if(micWanted)liveVoice.stop();return;}
+    if(wanted("chat",true))await mila.setChatEnabled(true);
+    if(started.window&&wanted("game",false)&&localStorage.getItem("komorebi.mila.approvedGame")===
+       JSON.stringify([started.window.title,started.window.process]))await mila.confirmVision(true,started.window);
+  };
+  const turnMilaMic=()=>{
+    if(!mila.active)return;
+    if(liveVoice.enabled||Boolean(settings?.listen_enabled)){
+      remember("mic",false);
+      setMilaMicMuted(true);
+      liveVoice.stop();
+      void setListenEnabled(false).then(refreshSettings).catch(()=>toast.info("Микрофон Милы выключен в этом сеансе."));
+
+    }else{
+      remember("mic",true);setMilaMicMuted(false);void liveVoice.start(mila.alias,settings?.audio_input_device);
+    }
+  };
+  const turnMilaGame=async()=>{
+    if(!mila.active)return;
+    if(mila.vision){
+      remember("game",false);await mila.confirmVision(false);return;
+    }
+    toast.info("Переключись в окно игры за 3 секунды.",3000);
+    const target=(await mila.arm())?.window;
+    if(!target){setMilaPanelOpen(true);return;}
+    if(await mila.confirmVision(true,target)){
+      remember("game",true);
+      localStorage.setItem("komorebi.mila.approvedGame",JSON.stringify([target.title,target.process]));
+    }
+  };
+  const turnMilaChat=()=>{remember("chat",!mila.chat);void mila.setChatEnabled(!mila.chat);};
+  const streamMode=mila.active||mila.arming;
+  const quickMic=!milaMicMuted&&(liveVoice.enabled||(mila.active&&Boolean(settings?.listen_enabled)));
+  const liveHears=liveVoice.enabled&&/слышу речь|распознаю/u.test(liveVoice.status.toLocaleLowerCase("ru"));
   const handleReset = async () => {
     await cancelGeneration();
     await resetChat();
@@ -451,8 +546,14 @@ export default function App() {
         zoom={settings?.avatar_zoom ?? 1}
         offsetX={settings?.avatar_offset_x ?? 0}
         offsetY={settings?.avatar_offset_y ?? 0}
+        onHover={updateHover}
+        quiet={streamMode}
       />
-      <ChatBubble
+      <MilaQuickControls visible={avatarHover} active={mila.active} mic={quickMic} game={mila.vision} chat={mila.chat}
+        mode={talkingNow?"speaking":liveHears||heardHint?"listening":"idle"} busy={mila.arming}
+        settingsOpen={milaPanelOpen} onSession={()=>void turnMila()} onMic={turnMilaMic}
+        onGame={()=>void turnMilaGame()} onChat={turnMilaChat} onSettings={()=>setMilaPanelOpen(x=>!x)} />
+      {!streamMode&&<ChatBubble
         text={bubbleText}
         route={route}
         thinking={thinking}
@@ -478,7 +579,7 @@ export default function App() {
             lang,
           }).catch(() => {});
         }}
-      />
+      />}
       <InputField
         open={inputOpen && !settingsOpen && !wizardOpen}
         onClose={() => setInputOpen(false)}
@@ -503,7 +604,8 @@ export default function App() {
         onSettingsChanged={refreshSettings}
         settings={settings}
       />
-      <TopBar
+      <MilaPanel controlledOpen={milaPanelOpen} onOpenChange={setMilaPanelOpen} providerSettings={<MilaProviderControls />} mila={mila} liveVoice={liveVoice} localTts={!!actualVoice&&/^(piper|windows)-/.test(actualVoice)} voiceChoices={voiceCatalog.filter(v=>voiceIds.includes(v.id))} voiceId={actualVoice} onVoiceChange={chooseVoice} onVoicePreview={(id)=>void previewVoice(id)} voicePreviewBusy={voicePreviewBusy} voicePreviewStatus={voicePreviewStatus} voiceSample={voiceSample} onGameTest={mila.testGame} gameTestBusy={mila.gameTestBusy} gameResult={mila.gameResult} inputName={settings?.audio_input_device} mic={Boolean(settings?.listen_enabled)} onMic={handleToggleListen} />
+      {!streamMode&&avatarHover&&<TopBar
         mode={settings?.mode ?? "auto"}
         hasKey={settings?.has_openrouter_key ?? false}
         listenEnabled={settings?.listen_enabled ?? false}
@@ -532,7 +634,7 @@ export default function App() {
         showRelationshipBadge={
           (settings?.relationship_visibility ?? "indicator") !== "hidden"
         }
-      />
+      />}
       <RegionPicker
         open={pickerOpen}
         initialPrompt={pickerInitialPrompt}
@@ -555,4 +657,16 @@ export default function App() {
       <ToastHost />
     </>
   );
+}
+
+
+function MilaProviderControls(){
+  const {loading,error,routes,test,save,refresh}=useMilaProviderSettings();
+  if(loading)return <div role="status">Загружаю провайдеры…</div>;
+  if(!routes)return <div><p>{error||"Провайдеры недоступны"}</p><button type="button" onClick={()=>void refresh()}>Обновить</button></div>;
+  return <div>
+    <p>Настройки здесь меняют отдельные текстовые запросы, кадры и обычный микрофон. Live оставляет свой голос и распознавание.</p>
+    <button type="button" onClick={()=>void refresh()}>Обновить статусы</button>
+    <MilaProviderSettings routes={routes} onTest={test} onSave={save} />
+  </div>;
 }

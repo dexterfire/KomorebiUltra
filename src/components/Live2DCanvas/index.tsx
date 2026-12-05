@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { t, useLocale } from "../../i18n";
 import { mountLive2DScene, type ModelInfo } from "./mountScene";
 
 /**
@@ -17,6 +18,7 @@ export default function Live2DCanvas({
   zoom = 1,
   offsetX = 0,
   offsetY = 0,
+  quiet = false,
 }: {
   modelUrl: string;
   width: number;
@@ -24,7 +26,9 @@ export default function Live2DCanvas({
   zoom?: number;
   offsetX?: number;
   offsetY?: number;
+  quiet?:boolean;
 }) {
+  useLocale(); // re-render on language change
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [failed, setFailed] = useState(false);
   // Live layout refs — let the user tweak avatar zoom/position without
@@ -33,6 +37,7 @@ export default function Live2DCanvas({
   const zoomRef = useRef(zoom);
   const offsetXRef = useRef(offsetX);
   const offsetYRef = useRef(offsetY);
+  const quietRef = useRef(quiet); quietRef.current=quiet;
 
   // Re-apply scale + position from current refs. Re-used on first load
   // and whenever the user tweaks zoom/offset sliders in Settings.
@@ -78,6 +83,7 @@ export default function Live2DCanvas({
       width,
       height,
       isDisposed: () => disposed,
+      quiet:()=>quietRef.current,
       onModelReady: (info) => {
         modelRef.current = info;
         applyLayout();
@@ -101,7 +107,41 @@ export default function Live2DCanvas({
     };
   }, [modelUrl, width, height]);
 
-  if (failed) return null;
+  if (failed) {
+    // Rendering `null` here is the worst possible failure mode: the avatar
+    // just isn't there, with nothing on screen to say why. That is exactly
+    // how the Cubism Core 4.2 `Memory.initializeAmountOfMemory` break hid
+    // for so long — every failure path only wrote to the WebView console,
+    // which a packaged build never shows. Surface something actionable.
+    return (
+      <div
+        style={{
+          width,
+          height,
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          justifyContent: "center",
+          gap: 8,
+          padding: 16,
+          boxSizing: "border-box",
+          textAlign: "center",
+          color: "#ffd9a0",
+          background: "rgba(46, 28, 10, 0.6)",
+          border: "1px solid rgba(255, 200, 120, 0.35)",
+          borderRadius: 12,
+          fontSize: 12,
+          lineHeight: 1.5,
+        }}
+      >
+        <strong>{t("live2d.error.title")}</strong>
+        <span style={{ opacity: 0.75, wordBreak: "break-all" }}>
+          {modelUrl.split("/").pop()}
+        </span>
+        <span style={{ opacity: 0.6 }}>{t("live2d.error.hint")}</span>
+      </div>
+    );
+  }
 
   return (
     <div

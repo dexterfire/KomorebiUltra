@@ -16,11 +16,15 @@ serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 anyhow.workspace = true
-rodio = { version = "0.22", default-features = false, features = ["playback", "wav"] }
+rodio = { version = "0.22", default-features = false, features = ["playback", "wav", "mp3"] }
 cpal = "0.17"
 parking_lot = "0.12"
 reqwest = { workspace = true, default-features = false, features = ["rustls-tls", "json", "multipart"] }
 base64 = "0.22"
+msedge-tts = { version = "0.4", features = ["tokio-runtime"] }
+# Needed to install an explicit rustls CryptoProvider — see `edge_tts.rs`.
+# `ring` (not `aws-lc-rs`) because that is what reqwest's `rustls-tls` uses.
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
 
 # Optional: pulled in only when the `stt` feature is enabled.
 whisper-rs = { version = "0.16", optional = true }

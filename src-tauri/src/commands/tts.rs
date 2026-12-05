@@ -86,11 +86,35 @@ pub fn set_openrouter_tts_voice(app: AppHandle<Wry>, voice: String) -> Result<()
 }
 
 #[tauri::command]
-pub async fn speak_text(app: AppHandle<Wry>, text: String) -> Result<(), String> {
+pub fn set_edge_tts_voice(app: AppHandle<Wry>, voice: String) -> Result<(), String> {
+    settings::set_edge_tts_voice(&app, &voice).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn speak_text(app: AppHandle<Wry>, text: String, local_only: Option<bool>, voice_choice: Option<String>, use_mila_route: Option<bool>) -> Result<(), String> {
     if text.trim().is_empty() {
         return Ok(());
     }
-    match synthesize_via_provider(&app, &text).await {
+    if use_mila_route.unwrap_or(false) {
+        let clean=crate::chat::speak::sanitize_for_tts(&text);
+        if let Some(wav)=crate::mila_providers::speak_selected(&app,&clean).await?{
+            emit_tts_wav(&app,&wav);return Ok(());
+        }
+    }
+    let wav = if let Some(choice)=voice_choice.as_deref() {
+        let clean=crate::chat::speak::sanitize_for_tts(&text);
+        if clean.is_empty(){return Ok(());}
+        if clean.chars().count()>360{return Err("Mila voice text is too long".into());}
+        tokio::time::timeout(std::time::Duration::from_secs(23),mila_preset_voice(&app,&clean,choice))
+            .await.map_err(|_|"Mila voice timed out".to_string())?
+    } else if local_only.unwrap_or(false) {
+        let clean=crate::chat::speak::sanitize_for_tts(&text);
+        if clean.is_empty(){return Ok(());}
+        synthesize_piper(&app, &clean).await
+    } else {
+        synthesize_via_provider(&app, &text).await
+    };
+    match wav {
         Ok(Some(wav)) => {
             emit_tts_wav(&app, &wav);
             Ok(())
@@ -98,6 +122,116 @@ pub async fn speak_text(app: AppHandle<Wry>, text: String) -> Result<(), String>
         Ok(None) => Err("no TTS provider configured".into()),
         Err(e) => Err(e),
     }
+}
+
+fn mila_model_file(choice:&str)->Option<&'static str>{
+    match choice {
+        "piper-irina"=>Some("ru_RU-irina-medium.onnx"),
+        "piper-dmitri"=>Some("ru_RU-dmitri-medium.onnx"),
+        "piper-denis"=>Some("ru_RU-denis-medium.onnx"),
+        "piper-ruslan"=>Some("ru_RU-ruslan-medium.onnx"),
+        _=>None,
+    }
+}
+
+#[tauri::command]
+pub fn mila_voice_presets(app: AppHandle<Wry>) -> Vec<String> {
+    let mut ids=vec!["gemini-leda".to_string(),"edge-svetlana".to_string()];
+    #[cfg(windows)]
+    ids.push("windows-irina".to_string());
+    if let Ok(d)=app.path().app_data_dir(){
+        let d=d.join("models");
+        for choice in ["piper-irina","piper-dmitri","piper-denis","piper-ruslan"] {
+            if let Some(file)=mila_model_file(choice){
+                if d.join(file).is_file()&&d.join(file).with_extension("onnx.json").is_file(){ids.push(choice.into());}
+            }
+        }
+    }
+    ids
+}
+
+async fn mila_preset_voice(app:&AppHandle<Wry>, text:&str, choice:&str)->Result<Option<Vec<u8>>,String>{
+    if let Some(file)=mila_model_file(choice){
+        let dir=app.path().app_data_dir().map_err(|e|e.to_string())?.join("models");
+        let p=dir.join(file);
+        if !p.is_file(){return Err("Piper voice is not installed".into());}
+        let binary=settings::get_piper_binary(app).filter(|s|!s.is_empty()).map(std::path::PathBuf::from)
+            .or_else(||bundled_piper(app)).ok_or_else(||"Piper binary is missing".to_string())?;
+        let voice=komorebi_voice::tts::PiperTts::new();
+        let config=komorebi_voice::tts::PiperConfig::from_voice(binary,p);
+        voice.configure(Some(config)).await;
+        return voice.synthesize(text).await.map(Some).map_err(|e|e.to_string());
+    }
+    match choice {
+        "gemini-leda"=>{
+            let Some(sovits)=app.try_state::<komorebi_voice::sovits::SoVitsTts>() else {return Ok(None);};
+            sovits.synthesize(text).await.map(Some).map_err(|e|e.to_string())
+        }
+        #[cfg(windows)]
+        "edge-svetlana"=>mila_edge_svetlana(text).await.map(Some),
+        #[cfg(windows)]
+        "windows-irina"=>sapi_irina(text).await.map(Some),
+        _=>Err("Unknown Mila voice".into()),
+    }
+}
+
+#[cfg(windows)]
+async fn mila_edge_svetlana(text:&str)->Result<Vec<u8>,String>{
+    let id=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e|e.to_string())?.as_nanos();
+    let dir=std::env::temp_dir().join(format!("mila-edge-{}-{id}",std::process::id()));
+    tokio::fs::create_dir(&dir).await.map_err(|e|e.to_string())?;
+    let mp3=dir.join("speech.mp3");
+    let wav=dir.join("speech.wav");
+    let result=async {
+        let mut python=tokio::process::Command::new("python.exe");
+        python.creation_flags(0x08000000).kill_on_drop(true);
+        python.args(["-c",r#"
+import asyncio, edge_tts, os
+async def synth():
+    value=edge_tts.Communicate(os.environ['MILA_EDGE_TEXT'],'ru-RU-SvetlanaNeural')
+    await asyncio.wait_for(value.save(os.environ['MILA_EDGE_MP3']),16)
+asyncio.run(synth())
+"#]).env("MILA_EDGE_TEXT",text).env("MILA_EDGE_MP3",&mp3);
+        let status=python.output().await.map_err(|_|"Edge voice adapter is unavailable")?;
+        if !status.status.success(){return Err("Microsoft Edge did not return Svetlana audio".to_string());}
+        let mut convert=tokio::process::Command::new("ffmpeg.exe");
+        convert.creation_flags(0x08000000).kill_on_drop(true);
+        let status=convert.args(["-nostdin","-loglevel","error","-i"]).arg(&mp3)
+          .args(["-ac","1","-c:a","pcm_s16le"]).arg(&wav).output().await
+          .map_err(|_|"Could not convert Edge audio")?;
+        if !status.status.success(){return Err("Invalid audio from Microsoft Edge".to_string());}
+        let data=tokio::fs::read(&wav).await.map_err(|_|"Could not read Edge audio")?;
+        if data.len()<48||!data.starts_with(b"RIFF"){return Err("Microsoft Edge audio was empty".into());}
+        tracing::info!(voice="ru-RU-SvetlanaNeural", bytes=data.len(), "Mila Edge preset synthesized");
+        Ok(data)
+    }.await;
+    let _=tokio::fs::remove_file(&mp3).await;
+    let _=tokio::fs::remove_file(&wav).await;
+    let _=tokio::fs::remove_dir(&dir).await;
+    result
+}
+
+#[cfg(windows)]
+async fn sapi_irina(text:&str)->Result<Vec<u8>,String>{
+    let id=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e|e.to_string())?.as_nanos();
+    let path=std::env::temp_dir().join(format!("mila-sapi-{}-{id}.wav",std::process::id()));
+    let mut cmd=tokio::process::Command::new("powershell.exe");
+    cmd.creation_flags(0x08000000).kill_on_drop(true);
+    cmd.args(["-NoProfile","-NonInteractive","-Command",r#"
+$ErrorActionPreference='Stop'
+$v=New-Object -ComObject SAPI.SpVoice
+$token=@($v.GetVoices()) | Where-Object {$_.Id -match 'IRINA_11'} | Select-Object -First 1
+if(!$token){throw 'Local Russian SAPI voice not installed'}
+$v.Voice=$token
+$f=New-Object -ComObject SAPI.SpFileStream
+$f.Open($env:MILA_WAV_DEST,3,$false)
+try{$v.AudioOutputStream=$f; [void]$v.Speak($env:MILA_WAV_TEXT)}finally{$f.Close()}
+"#]).env("MILA_WAV_DEST",&path).env("MILA_WAV_TEXT",text);
+    let status=cmd.output().await.map_err(|e|e.to_string())?;
+    let result=if status.status.success(){tokio::fs::read(&path).await.map_err(|e|e.to_string())}
+        else {Err("Windows Irina synthesis failed".into())};
+    let _=tokio::fs::remove_file(&path).await;
+    result
 }
 
 /// LLM-driven, multilingual reaction line played when the user taps the
@@ -200,19 +334,47 @@ pub async fn synthesize_via_provider(
                 .map(Some)
                 .map_err(|e| e.to_string())
         }
-        _ => {
-            let Some(tts) = app.try_state::<komorebi_voice::tts::PiperTts>() else {
-                return Ok(None);
+        "edge" => {
+            let cfg = komorebi_voice::edge_tts::EdgeTtsConfig {
+                voice: settings::get_edge_tts_voice(app),
+                pitch: 0,
+                rate: 0,
             };
-            if !tts.is_configured().await {
-                return Ok(None);
+            let tts = komorebi_voice::edge_tts::EdgeTts::new();
+            tts.configure(Some(cfg)).await;
+            match tts.synthesize(text).await {
+                Ok(wav) => Ok(Some(wav)),
+                Err(e) => {
+                    // Edge TTS is a network service (Microsoft's read-aloud
+                    // WebSocket). When it is unreachable — offline, blocked
+                    // by the ISP, endpoint change — fall back to the bundled
+                    // local Piper voice instead of going silent.
+                    tracing::warn!(%e, "edge TTS failed; falling back to piper");
+                    synthesize_piper(app, text).await
+                }
             }
-            tts.synthesize(text)
-                .await
-                .map(Some)
-                .map_err(|e| e.to_string())
         }
+        _ => synthesize_piper(app, text).await,
     }
+}
+
+/// Local Piper synthesis. Returns `Ok(None)` when Piper is not configured
+/// (TTS switched off, or no voice model selected) so callers can skip
+/// playback silently.
+async fn synthesize_piper(
+    app: &AppHandle<Wry>,
+    text: &str,
+) -> Result<Option<Vec<u8>>, String> {
+    let Some(tts) = app.try_state::<komorebi_voice::tts::PiperTts>() else {
+        return Ok(None);
+    };
+    if !tts.is_configured().await {
+        return Ok(None);
+    }
+    tts.synthesize(text)
+        .await
+        .map(Some)
+        .map_err(|e| e.to_string())
 }
 
 /// Emit synthesized WAV audio to the frontend.

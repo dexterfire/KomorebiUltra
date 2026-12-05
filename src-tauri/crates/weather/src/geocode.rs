@@ -27,8 +27,18 @@ pub async fn geocode(city: &str) -> Result<Location, WeatherError> {
 }
 
 async fn try_geocode(city: &str) -> Result<Location, WeatherError> {
+    // Open-Meteo only matches names in the requested language, so a
+    // Cyrillic query ("Москва") with language=en returns zero results.
+    let lang = if city
+        .chars()
+        .any(|c| ('\u{0400}'..='\u{04FF}').contains(&c))
+    {
+        "ru"
+    } else {
+        "en"
+    };
     let url = format!(
-        "{ENDPOINT}?name={}&count=1&language=en&format=json",
+        "{ENDPOINT}?name={}&count=1&language={lang}&format=json",
         urlencoding(city)
     );
     let resp = reqwest::Client::new()

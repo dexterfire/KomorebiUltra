@@ -151,8 +151,13 @@ fn apply(action: Action) -> Result<String, SkillError> {
     for _ in 0..steps_up {
         script.push_str(" $w.SendKeys([char]175);");
     }
-    let status = std::process::Command::new("powershell")
-        .args(["-NoProfile", "-Command", &script])
+    use std::os::windows::process::CommandExt;
+    let mut cmd = std::process::Command::new("powershell");
+    cmd.args(["-NoProfile", "-Command", &script]);
+    // GUI-процесс без консоли: иначе на каждую регулировку громкости всплывает
+    // новое окно консоли (Windows Terminal).
+    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    let status = cmd
         .status()
         .map_err(|e| SkillError::Exec(format!("powershell: {e}")))?;
     if !status.success() {

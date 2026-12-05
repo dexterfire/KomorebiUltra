@@ -42,3 +42,9 @@ Thumbs.db
 .vscode/
 !.vscode/extensions.json
 .idea/
+
+# OmniRoute skills copied from Hermes — contain local API keys, never commit
+.claude/skills/omniroute*/
+
+# Live2D Cubism Core (proprietary, user-supplied - see public/live2d/README.md)
+public/live2dcubismcore.min.js

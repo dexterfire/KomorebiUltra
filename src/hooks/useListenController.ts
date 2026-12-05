@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { avatarState } from "../avatarState";
+import { t } from "../i18n";
 import { ListenController } from "../listen";
 import { setListenEnabled, type PublicSettings } from "../api";
 
@@ -13,6 +14,7 @@ import { setListenEnabled, type PublicSettings } from "../api";
  * and the `heardHint` flag (briefly true while VAD is detecting speech).
  */
 export function useListenController(opts: {
+  cohost?: { active: boolean; host: (text:string, endedAt:number) => boolean; voiceBusy: (kind:'start'|'end'|'done') => void };
   settings: PublicSettings | null;
   settingsRef: MutableRefObject<PublicSettings | null>;
   refreshSettings: () => void;
@@ -29,9 +31,13 @@ export function useListenController(opts: {
     setBubbleText,
     setUserEcho,
   } = opts;
+  const cohost = useRef(opts.cohost);
+  cohost.current = opts.cohost;
   const controllerRef = useRef<ListenController | null>(null);
   const [listening, setListening] = useState(false);
   const [heardHint, setHeardHint] = useState(false);
+  /** Auto-clear timer for the "say <wake word>" hint. */
+  const wakeHintTimer = useRef<number | null>(null);
 
   // Auto-listen: when enabled, keep the continuous-listen switch on so the
   // assistant can hear the next prompt without a mic click. The existing
@@ -48,36 +54,57 @@ export function useListenController(opts: {
   useEffect(() => {
     if (!controllerRef.current) {
       controllerRef.current = new ListenController({
-        getWakeWord: () => settingsRef.current?.wake_word ?? null,
+        cohostActive: () => !!cohost.current?.active,
+        getWakeWord: () => cohost.current?.active ? null : (settingsRef.current?.wake_word ?? null),
         getInputDevice: () =>
           settingsRef.current?.audio_input_device ?? null,
         onSpeechStart: () => {
+          if (cohost.current?.active) cohost.current.voiceBusy('start');
           setHeardHint(true);
           avatarState.setListening(true);
           setBubbleText(null);
           setUserEcho("🎙 Listening…");
         },
         onSpeechEnd: () => {
+          if (cohost.current?.active) cohost.current.voiceBusy('end');
           setHeardHint(false);
           avatarState.setListening(false);
           setUserEcho("⏳ Transcribing…");
         },
-        onTranscript: (text) => {
+        onTranscript: (text, endedAt) => {
+          if (cohost.current?.host(text, endedAt)) { setUserEcho(null); return; }
           // Route the transcript through the normal chat pipeline so the
           // rest of the UI (route badge, streaming tokens) works
           // identically to keyboard input.
           handleSubmitRef.current?.(text);
         },
         onIgnored: (_text, reason) => {
+          if (cohost.current?.active) cohost.current.voiceBusy('done');
           if (reason === "wake-word") {
-            // Wake-word required but absent — clear the hint silently.
-            setUserEcho(null);
+            // Wake word required but absent. Silently clearing the echo is
+            // how users end up convinced the microphone is broken: they
+            // talk, the transcript is fine, and nothing at all happens.
+            // Tell them the phrase instead.
+            const word = settingsRef.current?.wake_word?.trim();
+            if (word) {
+              setUserEcho(t("listen.wake_hint", { word }));
+              if (wakeHintTimer.current !== null) {
+                window.clearTimeout(wakeHintTimer.current);
+              }
+              wakeHintTimer.current = window.setTimeout(() => {
+                wakeHintTimer.current = null;
+                setUserEcho(null);
+              }, 4000);
+            } else {
+              setUserEcho(null);
+            }
           } else {
             // Empty transcription — let the user know nothing was heard.
             setUserEcho(null);
           }
         },
         onError: (err) => {
+          if (cohost.current?.active) cohost.current.voiceBusy('done');
           console.warn("[listen]", err);
           setUserEcho(`⚠ ${String(err)}`);
         },
@@ -104,6 +131,10 @@ export function useListenController(opts: {
   useEffect(() => {
     return () => {
       controllerRef.current?.disable().catch(() => {});
+      if (wakeHintTimer.current !== null) {
+        window.clearTimeout(wakeHintTimer.current);
+        wakeHintTimer.current = null;
+      }
     };
   }, []);
 

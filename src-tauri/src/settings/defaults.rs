@@ -17,10 +17,15 @@ pub const DEFAULT_WEATHER_UNITS: &str = "metric";
 pub const DEFAULT_RELATIONSHIP_VISIBILITY: &str = "indicator";
 
 pub const DEFAULT_OPENROUTER_TTS_MODEL: &str = "openai/gpt-4o-audio-preview";
+pub const DEFAULT_EDGE_TTS_VOICE: &str = "ru-RU-SvetlanaNeural";
 pub const DEFAULT_OPENROUTER_TTS_VOICE: &str = "shimmer";
 pub const DEFAULT_OPENROUTER_STT_MODEL: &str = "openai/gpt-4o-audio-preview";
 
-pub const DEFAULT_GAME_COACH_MODEL: &str = "openai/gpt-4o-mini";
+// `auto/best-vision` is an OmniRoute Auto-Combo alias: routes vision
+// (screenshot + text) chat completions to whichever configured
+// vision-capable provider is currently healthiest.
+// Komorebi's own `komorebi-vision` combo (`auto/best-vision` timed out >45 s).
+pub const DEFAULT_GAME_COACH_MODEL: &str = "komorebi-vision";
 
 pub const DEFAULT_FASTER_WHISPER_URL: &str = "http://localhost:8000";
 pub const DEFAULT_FASTER_WHISPER_MODEL: &str = "Systran/faster-whisper-base";
@@ -28,7 +33,7 @@ pub const DEFAULT_FASTER_WHISPER_MODEL: &str = "Systran/faster-whisper-base";
 pub const DEFAULT_DEEPGRAM_MODEL: &str = "nova-3";
 
 pub const DEFAULT_IMAGEGEN_PROVIDER: &str = "openrouter";
-pub const DEFAULT_IMAGEGEN_OR_MODEL: &str = "google/gemini-2.5-flash-image";
+pub const DEFAULT_IMAGEGEN_OR_MODEL: &str = "gemini/gemini-2.5-flash-image";
 pub const DEFAULT_IMAGEGEN_REPLICATE_MODEL: &str = "black-forest-labs/flux-schnell";
 pub const DEFAULT_IMAGEGEN_DEVICE: &str = "auto";
 pub const DEFAULT_IMAGEGEN_WIDTH: i64 = 768;

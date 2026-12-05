@@ -13,12 +13,14 @@ import type { Runtime } from "./runtime";
  * (`exp_01`..`exp_08`, e.g. mao_pro Cubism 5 default).
  */
 export const EXPRESSION_MAP: Record<Emotion, string[]> = {
-  neutral: ["neutral", "default", "exp_02"],
-  happy: ["happy", "smile", "joy", "exp_01"],
-  sad: ["sad", "down", "cry", "exp_03"],
-  angry: ["angry", "mad", "annoyed", "exp_05", "exp_04"],
-  surprised: ["surprised", "shocked", "wow", "exp_06", "exp_07"],
-  thinking: ["thinking", "think", "doubt", "exp_08"],
+  // `F0x` = Haru sample (public/live2d/haru): F01 calm, F02 excited,
+  // F03 angry, F04 sad, F05 eye-smile, F06 wide-eyed, F07 blush, F08 troubled.
+  neutral: ["neutral", "default", "exp_02", "F01"],
+  happy: ["happy", "smile", "joy", "exp_01", "F05"],
+  sad: ["sad", "down", "cry", "exp_03", "F04"],
+  angry: ["angry", "mad", "annoyed", "exp_05", "exp_04", "F03"],
+  surprised: ["surprised", "shocked", "wow", "exp_06", "exp_07", "F06"],
+  thinking: ["thinking", "think", "doubt", "exp_08", "F08"],
 };
 
 /**

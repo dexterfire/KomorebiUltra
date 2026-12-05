@@ -46,6 +46,7 @@ export interface PublicSettings {
   openrouter_tts_enabled?: boolean;
   openrouter_tts_model?: string;
   openrouter_tts_voice?: string;
+  edge_tts_voice?: string;
   openrouter_stt_enabled?: boolean;
   openrouter_stt_model?: string;
   game_coach_enabled?: boolean;

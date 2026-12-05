@@ -196,6 +196,7 @@ export const UK: Record<DictKey, string> = {
   "settings.tts.provider.piper": "Piper (локально, легкий)",
   "settings.tts.provider.sovits": "GPT-SoVITS (зовнішній)",
   "settings.tts.provider.openrouter": "OpenRouter (хмара)",
+  "settings.tts.provider.edge": "Edge (безкоштовно, хмара)",
   "settings.tts.provider.tip_no_key": "Спершу задайте ключ OpenRouter",
   "settings.sovits.title": "Ендпоїнт GPT-SoVITS (зовнішній сервер)",
   "settings.sovits.endpoint.placeholder": "http://127.0.0.1:9880",
@@ -209,6 +210,8 @@ export const UK: Record<DictKey, string> = {
   "settings.or_tts.model": "Модель TTS",
   "settings.or_tts.voice": "Голос",
   "settings.or_tts.hint": "Синтез через OpenRouter з моделлю, що підтримує аудіо-вивід. Piper лишається локальним резервним варіантом, коли цей провайдер вимкнено.",
+  "settings.edge_tts.voice": "Голос",
+  "settings.edge_tts.hint": "Використовує безкоштовні голоси Microsoft Edge Read Aloud через інтернет — API-ключ не потрібен, але потрібен доступ до мережі.",
   "settings.live2d.label": "Аватар — URL моделі Live2D",
   "settings.live2d.placeholder": "https://.../model.model3.json або /live2d/.../model.model3.json",
   "settings.live2d.hint": "Підтримується Cubism 2 (.model.json) і 3/4 (.model3.json). Рантайм підтягується з CDN при першому запуску.",
@@ -308,4 +311,8 @@ export const UK: Record<DictKey, string> = {
   "settings.imggen.steps": "Кроки",
   "settings.imggen.negative": "Негативний промпт (local / replicate)",
   "settings.imggen.negative.placeholder": "blurry, low quality",
+  "live2d.error.title": "Модель Live2D не завантажилася",
+  "live2d.error.hint":
+    "Перевірте шлях до моделі в Налаштуваннях → Live2D або виберіть іншу модель.",
+  "listen.wake_hint": "Скажи «{word}», і я почую",
 };

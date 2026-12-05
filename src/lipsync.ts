@@ -38,6 +38,8 @@ class LipSyncBus {
     return () => { this.listeners.delete(cb); };
   }
 
+  setExternalLevel(value: number): void { this.emit(value); }
+
   setVolume(v: number): void {
     this.volume = Math.max(0, Math.min(2, v));
     if (this.el) this.el.volume = Math.min(1, this.volume);

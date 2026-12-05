@@ -12,8 +12,10 @@
 // armed for the next utterance — we must never deadlock the listener.
 
 import {
+  armRecorder,
   cancelGeneration,
   cancelRecording,
+  disarmRecorder,
   startRecording,
   stopRecording,
 } from "./api";
@@ -26,7 +28,8 @@ interface ControllerOpts {
   getInputDevice?: () => string | null;
   onSpeechStart?: () => void;
   onSpeechEnd?: () => void;
-  onTranscript?: (text: string) => void;
+  onTranscript?: (text: string, endedAt: number) => void;
+  cohostActive?: () => boolean;
   onIgnored?: (text: string, reason: "wake-word" | "empty") => void;
   onError?: (err: unknown) => void;
 }
@@ -48,6 +51,12 @@ export class ListenController {
 
   async enable(): Promise<void> {
     if (this.unsubscribe) return;
+    // Keep the backend mic open with a pre-roll buffer: VAD fires only
+    // after speech has already started, so without it the first word
+    // of every utterance is lost. Non-fatal — falls back to cold start.
+    await armRecorder().catch((err) => {
+      console.warn("[listen] arm recorder failed:", err);
+    });
     await vadMonitor.start(this.opts.getInputDevice?.() ?? null);
     this.unsubscribe = vadMonitor.on((evt) => {
       if (evt === "speech-start") this.onStart();
@@ -65,6 +74,7 @@ export class ListenController {
       this.recording = false;
       await cancelRecording().catch(() => {});
     }
+    await disarmRecorder().catch(() => {});
   }
 
   private async onStart(): Promise<void> {
@@ -87,19 +97,26 @@ export class ListenController {
   }
 
   private async onEnd(): Promise<void> {
+    const endedAt = Date.now();
     this.opts.onSpeechEnd?.();
     if (!this.recording) return;
     this.recording = false;
+    const utterance = this.utterance;
+    this.utterance = null;
+    const cohost=this.opts.cohostActive?.();
     try {
-      const raw = await stopRecording();
+      if(cohost&&utterance?.wasSpeaking()){
+        await cancelRecording();
+        this.opts.onIgnored?.("", "empty");
+        return;
+      }
+      const raw = await stopRecording(!!cohost);
       const text = raw.trim();
-      const utterance = this.utterance;
-      this.utterance = null;
       if (!text) {
         this.opts.onIgnored?.("", "empty");
         return;
       }
-      logSelfEcho(
+      if(!cohost)logSelfEcho(
         "heard",
         `speaking=${utterance?.wasSpeaking() ?? speakingState.isSpeaking()} text=${JSON.stringify(text)}`,
       );
@@ -108,7 +125,7 @@ export class ListenController {
         this.opts.onIgnored?.(text, "wake-word");
         return;
       }
-      this.opts.onTranscript?.(gated);
+      this.opts.onTranscript?.(gated, endedAt);
     } catch (err) {
       this.opts.onError?.(err);
     }
