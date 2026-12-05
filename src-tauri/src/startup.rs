@@ -32,6 +32,7 @@ pub(crate) fn run(
     feedback::spawn_uploader(app.handle().clone());
 
     tray::install(app)?;
+    if let Err(e)=crate::window_placement::install(app){tracing::warn!(error=%e,"Mila window placement unavailable");}
 
     // Initialize the RAG index in the app's data dir and stash it on
     // the Tauri state map.

@@ -411,11 +411,23 @@ mod whisper;
 pub fn transcribe(model_path: &Path, samples: &[f32]) -> Result<String, SttError> {
     #[cfg(feature = "stt")]
     {
-        whisper::transcribe_impl(model_path, samples)
+        whisper::transcribe_impl(model_path, samples, None)
     }
     #[cfg(not(feature = "stt"))]
     {
         let _ = (model_path, samples);
+        Err(SttError::NotAvailable)
+    }
+}
+
+pub fn transcribe_russian_commands(model_path:&Path,samples:&[f32])->Result<String,SttError>{
+    #[cfg(feature="stt")]
+    {
+        whisper::transcribe_impl(model_path,samples,Some("ru"))
+    }
+    #[cfg(not(feature="stt"))]
+    {
+        let _=(model_path,samples);
         Err(SttError::NotAvailable)
     }
 }

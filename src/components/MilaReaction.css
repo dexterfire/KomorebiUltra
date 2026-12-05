@@ -1,0 +1,42 @@
+.mila-reaction {
+  position: absolute;
+  inset-block-start: clamp(56px, 14vh, 115px);
+  inset-inline-end: calc(50% - min(146px, 34vw));
+  z-index: 12;
+  display: flex;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(320px, calc(100vw - 32px));
+  min-width: min(176px, 44vw);
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px 13px;
+  color: #17243b;
+  background: #fbfcff;
+  border: 2px solid #96d28d;
+  border-radius: 17px;
+  box-shadow: 0 3px 0 #23395080, 0 6px 14px #0005;
+  font: 650 clamp(14px, 3.8vw, 17px)/1.32 system-ui, sans-serif;
+  pointer-events: none;
+  animation: mila-bubble-in 180ms ease-out both;
+}
+.mila-reaction::after {
+  content: "";
+  position: absolute;
+  inset-inline-end: min(140px, 33vw);
+  inset-block-end: -7px;
+  width: 10px;
+  height: 10px;
+  background: inherit;
+  border-right: 2px solid #96d28d;
+  border-bottom: 2px solid #96d28d;
+  transform: rotate(45deg);
+}
+.mila-reaction--thinking { border-color: #9dc5ff; background: #f1f7ff; }
+.mila-reaction--thinking::after { border-color: #9dc5ff; }
+.mila-reaction__body { min-width:0; overflow-wrap:anywhere; }
+.mila-reaction__icon { flex: 0 0 auto; }
+.mila-reaction__dots { margin-inline-start:6px; letter-spacing: 3px; animation: mila-dots 1s ease-in-out infinite alternate; }
+@keyframes mila-bubble-in { from { opacity:0; transform:translateY(5px) scale(.97); } to { opacity:1; transform:none; } }
+@keyframes mila-dots { from {opacity:.45;} to {opacity:1;} }
+@media (prefers-reduced-motion: reduce) { .mila-reaction,.mila-reaction__dots {animation:none;} }

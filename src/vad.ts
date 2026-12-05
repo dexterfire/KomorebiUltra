@@ -10,6 +10,8 @@
 // just needs a reliable gate for push-to-talk + barge-in. Heavier models can
 // drop in later behind the same `VadMonitor` interface.
 
+import { EchoMicRing } from "./echoMic";
+
 export type VadEvent = "speech-start" | "speech-end";
 
 export interface VadOptions {
@@ -42,6 +44,11 @@ export class VadMonitor {
   private analyser: AnalyserNode | null = null;
   private buf: Float32Array<ArrayBuffer> | null = null;
   private rafId: number | null = null;
+  private echoRing: EchoMicRing | null = null;
+  private echoNode: ScriptProcessorNode | null = null;
+
+  beginEchoCapture(): number | null { return this.echoRing?.begin() ?? null; }
+  takeEchoCapture(start: number | null): number[] { return start === null ? [] : this.echoRing?.take(start) ?? []; }
   private speaking = false;
   private aboveSinceMs = 0;
   private belowSinceMs = 0;
@@ -132,6 +139,19 @@ export class VadMonitor {
     analyser.fftSize = 1024;
     analyser.smoothingTimeConstant = 0.3;
     src.connect(analyser);
+    if (tracks[0]?.getSettings().echoCancellation === true && ctx.sampleRate >= 16_000) {
+      // Use the processed browser mic, not the parallel raw native recorder, during TTS.
+      const ring = new EchoMicRing(ctx.sampleRate);
+      const processor = ctx.createScriptProcessor(1024, 1, 1);
+      const silent = ctx.createGain();
+      silent.gain.value = 0;
+      processor.onaudioprocess = (event) => ring.push(event.inputBuffer.getChannelData(0));
+      src.connect(processor);
+      processor.connect(silent);
+      silent.connect(ctx.destination);
+      this.echoRing = ring;
+      this.echoNode = processor;
+    }
 
     this.stream = stream;
     this.ctx = ctx;
@@ -159,6 +179,12 @@ export class VadMonitor {
   }
 
   stop(): void {
+    if (this.echoNode) {
+      this.echoNode.onaudioprocess = null;
+      this.echoNode.disconnect();
+      this.echoNode = null;
+    }
+    this.echoRing = null;
     if (this.rafId !== null) {
       window.cancelAnimationFrame(this.rafId);
       this.rafId = null;

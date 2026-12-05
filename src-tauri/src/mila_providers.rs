@@ -26,7 +26,7 @@ impl Capability {
     const ALL: [Self; 4] = [Self::Vision, Self::Stt, Self::Text, Self::Tts];
     fn name(self) -> &'static str { match self { Self::Vision=>"vision",Self::Stt=>"stt",Self::Text=>"text",Self::Tts=>"tts" } }
     fn model(self) -> &'static str { match self { Self::Vision=>"komorebi-vision",Self::Stt=>"gemini-3.5-transcribe",Self::Text=>"komorebi-fast",Self::Tts=>"" } }
-    fn label(self) -> &'static str { match self { Self::Vision|Self::Text=>"Gemini 3.5 Flash-Lite",Self::Stt=>"Gemini 3.5 Transcribe",Self::Tts=>"Голос из меню Милы" } }
+    fn label(self) -> &'static str { match self { Self::Vision=>"Gemini Flash (облако)",Self::Text=>"Antigravity Tools / AI Free Proxy",Self::Stt=>"Whisper (CPU, локально)",Self::Tts=>"Голос из меню Милы" } }
     fn path(self) -> &'static str { match self { Self::Vision|Self::Text=>"chat/completions",Self::Stt=>"audio/transcriptions",Self::Tts=>"audio/speech" } }
 }
 #[derive(Deserialize)]
@@ -62,7 +62,7 @@ static MUTATION: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(||tokio::sync:
 static TESTED: LazyLock<parking_lot::Mutex<BTreeMap<Capability,Tested>>> = LazyLock::new(||parking_lot::Mutex::new(BTreeMap::new()));
 static HTTP: LazyLock<Result<Client,reqwest::Error>> = LazyLock::new(|| Client::builder()
     .redirect(reqwest::redirect::Policy::none()).no_proxy().connect_timeout(Duration::from_secs(5))
-    .timeout(Duration::from_secs(18)).build());
+    .timeout(Duration::from_secs(33)).build());
 
 fn profile_path(app:&AppHandle<Wry>)->Result<PathBuf,String> {
     Ok(app.path().app_data_dir().map_err(|_|"Mila configuration directory unavailable")?.join(FILE))
@@ -143,8 +143,8 @@ pub(crate) async fn mila_provider_state(app:AppHandle<Wry>)->Result<BTreeMap<Cap
     let liquid_ready=liquid_ready().await;
     Ok(Capability::ALL.into_iter().map(|k|{
         let config=profiles.get(&k);
-        let mut cards=vec![ProviderCard{id:DEFAULT.into(),label:k.label().into(),location:if k==Capability::Tts{"local"}else{"network"},status:"unverified",selectable:true,
-            note:if k==Capability::Tts{"Проба выбранного голоса в меню Милы. Возможны локальные и сетевые варианты."}else{"Встроенный маршрут через Komorebi Cloud."}}];
+        let mut cards=vec![ProviderCard{id:DEFAULT.into(),label:k.label().into(),location:if matches!(k,Capability::Tts|Capability::Stt){"local"}else{"network"},status:"unverified",selectable:true,
+            note:if k==Capability::Tts{"Проба выбранного голоса в меню Милы. Возможны локальные и сетевые варианты."}else if k==Capability::Stt{"Русская речь распознаётся на CPU этого ПК. Аудио не отправляется провайдеру."}else{"Встроенный маршрут через Komorebi Cloud."}}];
         if k==Capability::Text {
             cards.push(ProviderCard{id:BUDDY.into(),label:"Buddy · Hy4 Flash Free".into(),
                 location:"network",status:"verified",selectable:true,
@@ -177,6 +177,23 @@ pub(crate) async fn mila_provider_test(app:AppHandle<Wry>,request:ProviderReques
     let result=async {
         let k=request.capability;
         match request.provider_id.as_str(){
+            DEFAULT if request.manual.is_none()&&k==Capability::Stt=>{
+                let wav=synthetic_wav().await?;
+                let mut pos=12usize;
+                let mut pcm=None;
+                while pos+8<=wav.len(){
+                    let size=u32::from_le_bytes(wav[pos+4..pos+8].try_into().unwrap()) as usize;
+                    let begin=pos+8;
+                    if size>wav.len().saturating_sub(begin){break;}
+                    if &wav[pos..pos+4]==b"data"{pcm=Some(&wav[begin..begin+size]);break;}
+                    pos=begin+size+(size&1);
+                }
+                let samples=pcm.ok_or("Invalid local speech test WAV")?.chunks_exact(2)
+                    .map(|pair|i16::from_le_bytes([pair[0],pair[1]]) as f32/32768.).collect();
+                let text=crate::commands::stt::mila_local_transcribe(&app,samples,8).await?;
+                if !text.to_lowercase().contains("маяк"){return Err("Local speech test not confirmed".into());}
+                Ok(())
+            }
             DEFAULT if request.manual.is_none()=>{
                 let (base,_)=base(BRIDGE)?;
                 probe(&Route{base,model:k.model().into(),token:None},k,true).await
@@ -265,11 +282,15 @@ fn selected(app:&AppHandle<Wry>,k:Capability)->Result<Option<Route>,String>{
     if base.as_str()!=r.endpoint {return Err("Invalid saved provider URL".into());}
     Ok(Some(Route{base,model:model(&r.model)?,token:decrypt(k,r)?}))
 }
-pub(crate) async fn complete_selected(app:&AppHandle<Wry>,k:Capability,system:&str,input:&str,png:Option<&[u8]>)->Result<Option<String>,String>{
+pub(crate) async fn complete_selected(app:&AppHandle<Wry>,k:Capability,system:&str,input:&str,png:Option<&[u8]>,reasoning:bool)->Result<Option<String>,String>{
     if !matches!(k,Capability::Text|Capability::Vision)||(k==Capability::Vision)!=png.is_some(){
         return Err("Input does not match provider capability".into());
     }
-    let Some(r)=selected(app,k)?else{return Ok(None);};
+    let chosen=selected(app,k)?;
+    let r=match chosen {
+        Some(route)=>route,
+        None=>Route{base:base(&format!("{BRIDGE}/v1"))?.0,model:if reasoning&&k==Capability::Text{"komorebi-reason".into()}else{k.model().into()},token:None},
+    };
     if r.model==LIQUID_MODEL && r.base.as_str()=="http://127.0.0.1:20743/v1/" && !liquid_ready().await{
         return Err("The selected CPU vision service is not ready".into());
     }
@@ -304,12 +325,19 @@ async fn read(req:RequestBuilder,max:usize)->Result<Vec<u8>,String>{
     Ok(data)
 }
 async fn complete(r:&Route,system:&str,input:&str,png:Option<&[u8]>)->Result<String,String>{
+    let cpu_vision=r.model==LIQUID_MODEL&&r.base.as_str()=="http://127.0.0.1:20743/v1/";
     let user=if let Some(png)=png{
         if png.len()>2*1024*1024||!png.starts_with(b"\x89PNG\r\n\x1a\n"){return Err("Invalid PNG frame".into());}
-        json!([{"type":"text","text":input},{"type":"image_url","image_url":{"url":format!("data:image/png;base64,{}",STANDARD.encode(png))}}])
+        let uri=if cpu_vision||r.base.as_str()=="http://127.0.0.1:20741/v1/" {
+            let small=image::load_from_memory(png).map_err(|_|"Could not decode game frame")?.thumbnail(352,198).to_rgb8();
+            let mut jpg=Vec::new();
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpg,84).encode_image(&small).map_err(|_|"Could not resize game frame")?;
+            format!("data:image/jpeg;base64,{}",STANDARD.encode(&jpg))
+        }else{format!("data:image/png;base64,{}",STANDARD.encode(png))};
+        json!([{"type":"text","text":input},{"type":"image_url","image_url":{"url":uri}}])
     }else{json!(input)};
     let k=if png.is_some(){Capability::Vision}else{Capability::Text};
-    let mut body=json!({"model":r.model,"stream":false,"max_tokens":150,
+    let mut body=json!({"model":r.model,"stream":false,"max_tokens":if cpu_vision {46}else{150},
         "messages":[{"role":"system","content":system},{"role":"user","content":user}]});
     if k==Capability::Text&&r.model=="buddy/hy4flash-free"&&r.base.as_str()=="http://127.0.0.1:57896/openai/v1/"{body["reasoning_effort"]=json!("none");}
     let response:Value=serde_json::from_slice(&read(request(r,k)?.json(&body),MAX_JSON).await?).map_err(|_|"Invalid chat response")?;

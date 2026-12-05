@@ -16,14 +16,14 @@ function messageTs(value){
  if(typeof value==='number')return value>1e12?value:value*1000;
  return typeof value==='string'?Date.parse(value):NaN;
 }
-export function normalizeVkLiveSnapshot(payload,{receivedAt=Date.now(),after=0,channel='vk-live'}={}){
+export function normalizeVkLiveSnapshot(payload,{receivedAt=Date.now(),after=0,channel='vk-live',maxAgeMs=MAX_MESSAGE_AGE_MS}={}){
  if(!Array.isArray(payload?.data?.chatMessages))throw Error('Invalid VK Video Live response.');
  const users=payload.refs?.users;
  const result=[];
  for(const raw of payload.data.chatMessages.slice(0,100)){
   if(!raw||raw.flags?.isDeleted||raw.flags?.isPrivate||raw.flags?.isHidden||raw.styles?.isHidden)continue;
   const createdAt=messageTs(raw.createdAt);
-  if(!Number.isFinite(createdAt)||createdAt<after||createdAt<receivedAt-MAX_MESSAGE_AGE_MS||createdAt>receivedAt+30000)continue;
+  if(!Number.isFinite(createdAt)||createdAt<after||createdAt<receivedAt-maxAgeMs||createdAt>receivedAt+30000)continue;
   const sourceId=typeof raw.id==='number'||typeof raw.id==='string'?String(raw.id):'';
   const uid=typeof raw.authorId==='number'||typeof raw.authorId==='string'?String(raw.authorId):'';
   if(!sourceId||sourceId.length>128||!uid||!users||!Object.hasOwn(users,uid))continue;
@@ -106,4 +106,14 @@ export function connectVkLiveChat({channelUrl,onMessage,onStatus=()=>{},pollMs=8
  }
  status('connecting');void poll();
  return {close(){if(closed)return;closed=true;clear(timer);abort.abort();recent.clear();status('closed');}};
+}
+
+
+// One explicit host request, not the live subscription or its backlog.
+export async function readRecentVkLive({channelUrl=process.env.MILA_VK_CHANNEL || '',fetchImpl=globalThis.fetch,now=Date.now,limit=2}={}){
+ const channel=parseVkLiveChannelUrl(channelUrl);
+ const url=API+encodeURIComponent(channel)+'/slot/default/chat/messages?limit=32';
+ const res=await fetchImpl(url,{credentials:'omit',redirect:'error',headers:{Accept:'application/json'},signal:AbortSignal.timeout(4500)});
+ if(!res.ok)throw Error('VK Live HTTP '+res.status);
+ return normalizeVkLiveSnapshot(await boundedJSON(res),{channel,receivedAt:now(),maxAgeMs:10*60*1000}).slice(-Math.max(1,Math.min(5,Number(limit)||2)));
 }

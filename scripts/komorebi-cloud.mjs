@@ -1,54 +1,82 @@
-import { createRequire } from "node:module";
+import { WebSocket as Socket } from "ws";
 import { connectMiniChat } from './mila-minichat.mjs';
+import { connectVkLiveChat } from './mila-vklive.mjs';
+import { vkReadLine } from './mila-chat-read.mjs';
 let miniClient=null, miniState='off', miniQueue=[], miniLease=0;
+let eventClient=null,eventState='off',eventQueue=[],eventLease=0;
+const miniPin=process.env.MILA_MINICHAT_WS_URL||undefined;
+const miniUrl=miniPin||'ws://127.0.0.1:4848/Chat';
+const FEED_LEASE_MS=45_000;
+function miniSocket(){
+ return class extends Socket {
+   constructor(url){super(url,{handshakeTimeout:8000,perMessageDeflate:true,maxPayload:128*1024});}
+ };
+}
+function stopEvents(){
+ const client=eventClient; eventClient=null;eventQueue=[];eventLease=0;eventState='off';
+ client?.close();
+}
+function startEvents(){
+ eventLease=Date.now()+FEED_LEASE_MS;
+ if(eventClient)return;
+ eventState='connecting';
+ eventClient=connectMiniChat({
+  url:miniUrl,trustedEndpoint:miniPin,widget:{type:'Widget',folderName:'EventList',id:'mila-events'},
+  WebSocketImpl:miniSocket(),
+  onEvent(event){if(Date.now()<=eventLease){ eventQueue.push(event);if(eventQueue.length>20)eventQueue.shift(); }},
+  onStatus(status){if(eventLease)eventState=status;}
+ });
+}
 function closeMini(){
  const client=miniClient; miniClient=null; miniQueue=[]; miniState='off'; miniLease=0;
  client?.close();
 }
 async function startMini(options={}){
- // MemCard tested the ws client against MiniChat's per-message compression.
- const requireFromMemCard=createRequire(import.meta.url);
- const Socket=requireFromMemCard('ws');
- const webSocketImpl=class extends Socket {
-   constructor(url){super(url,{handshakeTimeout:8000,perMessageDeflate:true,maxPayload:128*1024});}
- };
- miniLease=Date.now()+12_000;
+ miniLease=Date.now()+FEED_LEASE_MS;
  if(miniClient)return;
  if(options.source==='vk'){
-  const {connectVkLiveChat}=await import('./mila-vklive.mjs');
   miniClient=connectVkLiveChat({channelUrl:options.channelUrl,onMessage:queueChat,onStatus:chatStatus});
   return;
  }
  miniState='connecting';
  miniClient=connectMiniChat({
-  url:process.env.KOMOREBI_MINICHAT_WS||'ws://127.0.0.1:4848/Chat',allowedLanHost:process.env.KOMOREBI_MINICHAT_PINNED_HOST,widget:{type:'Chat',folderName:'KappaGen',id:''},WebSocketImpl:webSocketImpl,
+  url:miniUrl,trustedEndpoint:miniPin,widget:{type:'Chat',folderName:'KappaGen',id:''},WebSocketImpl:miniSocket(),
   onMessage:queueChat,onStatus:chatStatus,
  });
 }
-setInterval(()=>{if(miniLease && Date.now()>miniLease)closeMini();},3000).unref();
+setInterval(()=>{
+ if(miniLease&&Date.now()>miniLease){console.log('mila-chat lease-expired');closeMini();}
+ if(eventLease&&Date.now()>eventLease)stopEvents();
+},3000).unref();
 
 import http from 'node:http';
 import fs from 'node:fs';
 import { Readable } from 'node:stream';
+import { cloudResult,visionRequest } from './mila-cloud-routes.mjs';
 import { pipeline } from 'node:stream/promises';
-const envFile=process.env.KOMOREBI_AISTUDIO_ENV_FILE;
+const envFile=process.env.MILA_AISTUDIO_ENV_FILE;
 const port=20741;
 function upstream() {
- const e={}; for(const line of (envFile?fs.readFileSync(envFile,'utf8'):'').replace(/^\uFEFF/,'').split(/\r?\n/)){
+ const e={}; const config=envFile?fs.readFileSync(envFile,'utf8'):'';
+ for(const line of config.replace(/^\uFEFF/,'').split(/\r?\n/)){
    const m=line.match(/^\s*(LISTEN_ADDR|PROXY_API_KEY)\s*=\s*(.*?)\s*$/);
    if(m)e[m[1]]=m[2].replace(/^(['"])(.*)\1$/,'$2');
  }
- const ep=process.env.KOMOREBI_AISTUDIO_ADDRESS||e.LISTEN_ADDR||'127.0.0.1:2048';
+ const ep=process.env.MILA_AISTUDIO_LISTEN_ADDR||e.LISTEN_ADDR||'127.0.0.1:2048';
  if(!/^(?:127\.0\.0\.1|localhost|0\.0\.0\.0):\d{1,5}$/.test(ep))throw Error('Unsupported local upstream');
- const key=process.env.KOMOREBI_AISTUDIO_PROXY_KEY||e.PROXY_API_KEY;
+ const key=process.env.MILA_AISTUDIO_API_KEY||e.PROXY_API_KEY;
  return {base:'http://'+ep.replace('0.0.0.0','127.0.0.1'), headers:key?{Authorization:'Bearer '+key,'x-goog-api-key':key}:{}};
 }
 function queueChat(m){
  if(Date.now()>miniLease)return;
  miniQueue.push(m);
- if(miniQueue.length>12)miniQueue.shift();
+ if(miniQueue.length>64){const dropped=miniQueue.shift();console.log('mila-chat ingress-overflow',dropped.id);}
 }
-function chatStatus(status){if(miniLease)miniState=typeof status==='string'?status:(status?.state||'unknown');}
+function chatStatus(status){
+ if(!miniLease)return;
+ const next=typeof status==='string'?status:(status?.state||'unknown');
+ if(miniState!==next){miniState=next;console.log('mila-chat source',next);}
+}
 const respond=(res,code,obj)=>{res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(obj));};
 async function body(req,limit) {
  if(Number(req.headers['content-length']||0)>limit)throw Object.assign(Error('Payload too large'),{code:413});
@@ -86,22 +114,41 @@ async function allowAudio(ct,body){
  return 200;
 }
 const AI_CHAT='gemini-3.5-flash-lite';
-const AI_TTS='gemini-3.8-flash-lite-tts';
+
 const AI_STT='gemini-3.5-transcribe';
 const server=http.createServer(async(req,res)=>{
  const path=req.url,started=Date.now();
  if(req.headers.origin||!['127.0.0.1:'+port,'localhost:'+port].includes(req.headers.host))return respond(res,403,{error:'Only local native clients'});
+ if(path==='/mila/chat/vk-read'&&req.method==='GET')return respond(res,200,{text:await vkReadLine()});
+ if(path.startsWith('/mila/chat/recent-vk?')&&req.method==='GET'){
+  try{
+   const url=new URL(path,'http://127.0.0.1:20741');
+   const channelUrl=url.searchParams.get('channel');
+   if(!channelUrl||channelUrl.length>200)return respond(res,400,{error:'Missing channel'});
+   const {readRecentVkLive}=await import('./mila-vklive.mjs');
+   return respond(res,200,await readRecentVkLive({channelUrl,limit:5}));
+  }catch{return respond(res,502,{error:'Recent VK Live chat unavailable'});}
+ }
+ if(path==='/mila/events/start'&&req.method==='POST'){
+  try{startEvents();return respond(res,200,{status:eventState});}
+  catch{stopEvents();return respond(res,503,{error:'MiniChat events unavailable'});}
+ }
+ if(path==='/mila/events/stop'&&req.method==='POST'){stopEvents();return respond(res,200,{status:'off'});}
+ if(path==='/mila/events/poll'&&req.method==='GET'){
+  if(eventClient)eventLease=Date.now()+FEED_LEASE_MS;
+  return respond(res,200,{events:eventQueue.splice(0,12),status:eventState});
+ }
  if(path==='/mila/chat/start'&&req.method==='POST'){
   try{const raw=await body(req,1200);const options=raw.length?JSON.parse(raw):{};if(!['minichat','vk',undefined].includes(options.source))return respond(res,400,{error:'Unknown chat source'});await startMini(options);return respond(res,200,{status:miniState});}catch{closeMini();return respond(res,503,{error:'MiniChat unavailable'});}
  }
  if(path==='/mila/chat/stop'&&req.method==='POST'){closeMini();return respond(res,200,{status:'off'});}
  if(path==='/mila/chat/poll'&&req.method==='GET'){
-  if(miniClient)miniLease=Date.now()+12_000;
+  if(miniClient)miniLease=Date.now()+FEED_LEASE_MS;
   return respond(res,200,{messages:miniQueue.splice(0,12),status:miniState});
  }
 
- const models=['komorebi-chat','komorebi-fast','komorebi-vision',AI_STT];
- if(req.method==='GET'&&path==='/health')return respond(res,200,{status:'ok',app:'komorebi-cloud'});
+ const models=['komorebi-chat','komorebi-fast','komorebi-vision','komorebi-reason',AI_STT];
+ if(req.method==='GET'&&path==='/health')return respond(res,200,{status:'ok',app:'komorebi-cloud',chatStatus:miniState,miniEventStatus:eventState});
  if(req.method==='GET'&&path==='/v1/models')return respond(res,200,{data:models.map(id=>({id,object:'model'}))});
  if(req.method!=='POST'||!['/tts','/v1/audio/transcriptions','/v1/chat/completions'].includes(path))return respond(res,404,{error:'Unknown route'});
  let route=path,ct=req.headers['content-type']||'',payload;
@@ -120,14 +167,19 @@ const server=http.createServer(async(req,res)=>{
    try{j=JSON.parse(await body(req,14*1024*1024));}catch(e){if(e.code===413)throw e;return respond(res,400,{error:'Invalid JSON'});}
    if(path==='/tts'){
     if(typeof j.text!=='string'||!j.text.trim()||j.text.length>3500)return respond(res,400,{error:'Invalid speech text'});
-    route='/v1/audio/speech';
-    j={model:AI_TTS,voice:'Leda',input:j.text,response_format:'wav'};
+    const result=await cloudResult('tts',u,j.text,{signal:cancel.signal,onTry:(r,status,ms)=>console.log('mila-tts',r.name,r.model,status,ms)});
+    if(!result.audio)return respond(res,result.status,{error:{message:'No tested cloud voice responded'}});
+    res.writeHead(200,{'Content-Type':'audio/wav','Content-Length':result.audio.length,'Cache-Control':'no-store','X-Mila-Model':result.route.model});
+    return res.end(result.audio);
    } else {
-    if(!['komorebi-chat','komorebi-fast','komorebi-vision',AI_CHAT].includes(j.model))return respond(res,400,{error:'Unsupported Komorebi chat model'});
+    if(!['komorebi-chat','komorebi-fast','komorebi-vision','komorebi-reason',AI_CHAT].includes(j.model))return respond(res,400,{error:'Unsupported Komorebi chat model'});
     if(!Array.isArray(j.messages)||!j.messages.length)return respond(res,400,{error:'Expected messages'});
     // Do not fetch arbitrary URLs from untrusted input.
     for(const m of j.messages)if(Array.isArray(m.content))for(const item of m.content)if(item.type==='image_url'&&!/^data:image\/(?:png|jpeg|webp);base64,/.test(item.image_url?.url||''))return respond(res,400,{error:'Image must be an inline test/game capture'});
-    j.model=AI_CHAT;
+    const kind=visionRequest(j.messages)?'vision':j.model==='komorebi-reason'?'reason':'text';
+    const result=await cloudResult(kind,u,j,{signal:cancel.signal,onTry:(r,status,ms)=>console.log('mila-'+kind,r.name,r.model,status,ms)});
+    if(!result.reply)return respond(res,result.status,{error:{message:'No tested cloud '+kind+' route responded'}});
+    return respond(res,200,result.reply);
    }
    payload=JSON.stringify(j);
   }

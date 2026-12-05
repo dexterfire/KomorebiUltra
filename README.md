@@ -27,6 +27,8 @@ that lives in your system tray.
 
 ---
 
+> Для стриминга GLFire: [руководство по Миле](docs/devlog/MILA-RUNBOOK.md) · [девлог 5 декабря 2026](docs/devlog/2026-12-05-mila.md).
+
 ## Table of contents
 
 - [Highlights](#highlights)

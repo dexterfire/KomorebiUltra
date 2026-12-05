@@ -26,7 +26,7 @@ HTML. This module does not send anything to a model. Redirects and host/path
 variants outside a canonical channel link are disallowed. Network unavailability
 or access denial is not bypassed.
 
-Verified an anonymous GET for the public channel and examined the envelope
+Verified an anonymous GET for the public GLFire channel and examined the envelope
 and field names, without printing or forwarding viewer messages. The connector
 itself was verified only with synthetic fixtures:
 `node --test scripts/mila-vklive.test.mjs`.

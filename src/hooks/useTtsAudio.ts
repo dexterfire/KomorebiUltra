@@ -52,8 +52,10 @@ export function useTtsAudio(opts: {
         console.warn("[tts] playback failed:", e);
       });
     });
+    const mila=listen<{path:string;receipt?:string;text?:string}>("mila:tts-play",evt=>{void lipSync.play(evt.payload.path,true,evt.payload.receipt,evt.payload.text);});
     return () => {
       p.then((fn) => fn());
+      mila.then(fn=>fn());
     };
   }, []);
 }

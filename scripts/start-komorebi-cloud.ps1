@@ -35,6 +35,25 @@ if(-not $liveHealth -and -not (Get-NetTCPConnection -LocalPort 20742 -State List
   }
 }
 
+# Approved local backups are kept ready; only the terminal fallback sends a request to them.
+try {
+  $modelFile=Join-Path $env:LOCALAPPDATA 'Komorebi\mila-silero-cpu\v5_cis_base.pt'
+  $sileroPath=Join-Path $PSScriptRoot 'mila-silero-cpu.py'
+  $sileroPython='C:\Program Files\Python312\python.exe'
+  if((Test-Path -LiteralPath $modelFile) -and (Test-Path -LiteralPath $sileroPath) -and (Test-Path -LiteralPath $sileroPython) -and -not (Get-NetTCPConnection -LocalPort 20744 -State Listen -ErrorAction SilentlyContinue)){
+    $dir=Split-Path -Parent $modelFile
+    Start-Process -FilePath $sileroPython -ArgumentList "-X utf8 `"$sileroPath`"" -WorkingDirectory $root -WindowStyle Hidden -RedirectStandardOutput (Join-Path $dir 'silero-cpu.log') -RedirectStandardError (Join-Path $dir 'silero-cpu-error.log')
+  }
+} catch {}
+try {
+  if(-not (Get-NetTCPConnection -LocalPort 20743 -State Listen -ErrorAction SilentlyContinue)){
+    $liquidPath=Join-Path $PSScriptRoot 'start-mila-liquid-cpu.ps1'
+    if(Test-Path -LiteralPath $liquidPath){
+      $pwsh=(Get-Command pwsh.exe -ErrorAction Stop).Source
+      Start-Process -FilePath $pwsh -ArgumentList "-NoProfile -File `"$liquidPath`" -Threads 2" -WorkingDirectory $root -WindowStyle Hidden
+    }
+  }
+} catch {}
 if($VerifyOnly){return}
 if(Get-Process -Name komorebi -ErrorAction SilentlyContinue){throw 'Close the running Komorebi window first, then open the cloud shortcut.'}
 if(-not (Test-Path -LiteralPath $settings -PathType Leaf)){throw 'Existing Komorebi settings not found.'}

@@ -25,9 +25,66 @@ pub async fn stop_recording(
     app: AppHandle<Wry>,
     recorder: State<'_, komorebi_voice::stt::Recorder>,
     mila_mode: Option<bool>,
+    commands_only: Option<bool>,
 ) -> Result<String, String> {
     let samples = recorder.stop().map_err(|e| e.to_string())?;
-    if mila_mode.unwrap_or(false) {
+    if commands_only.unwrap_or(false) { return mila_local_transcribe(&app,samples,8).await; }
+    transcribe_samples(app, samples, mila_mode.unwrap_or(false)).await
+}
+
+/// Recognize a bounded overlapping utterance without touching playback or the recorder.
+#[tauri::command]
+pub async fn mila_transcribe_overlap(app: AppHandle<Wry>, pcm: Vec<i16>, local_only:Option<bool>) -> Result<String, String> {
+    if !(3_200..=16_000 * 12).contains(&pcm.len()) {
+        return Err("Invalid overlapping utterance length".into());
+    }
+    let samples = pcm.into_iter().map(|sample| sample as f32 / 32768.0).collect();
+    if local_only.unwrap_or(false) { return mila_local_transcribe(&app,samples,12).await; }
+    transcribe_samples(app, samples, true).await
+}
+
+#[path = "mila_stt_commands.rs"]
+mod mila_stt_commands;
+
+pub(crate) async fn mila_local_transcribe(app:&AppHandle<Wry>,samples:Vec<f32>,max_seconds:usize)->Result<String,String>{
+    use tauri::Manager;
+    let preferred=app.path().app_data_dir().ok().map(|p|p.join("models").join("ggml-tiny.bin")).filter(|p|p.is_file());
+    let path=preferred.or_else(||settings::get_whisper_model_path(app).map(std::path::PathBuf::from)).ok_or("Local Whisper model not configured")?;
+    let before=std::time::Instant::now();
+    let model=path.file_stem().and_then(|v|v.to_str()).unwrap_or("local").to_string();
+    let is_tiny=model=="ggml-tiny";
+    let (result, retried)=tauri::async_runtime::spawn_blocking(move||{
+        let end=samples.len().min(16000*max_seconds);
+        let audio=&samples[..end];
+        let first=komorebi_voice::stt::transcribe_russian_commands(&path,audio).map_err(|e|e.to_string());
+        if let Ok(ref words)=first {
+            if let Some(command)=mila_stt_commands::repair_fixed_mode(words) {
+                return (Ok(command.to_string()),false);
+            }
+            let wake=mila_stt_commands::might_be_wake(words);
+            let read=mila_stt_commands::might_be_incomplete_read(words);
+            if is_tiny && audio.len()<=16_000*6 && (read||wake) {
+                let base=path.with_file_name("ggml-base.bin");
+                if base.is_file() {
+                    let verified=komorebi_voice::stt::transcribe_russian_commands(&base,audio).ok();
+                    if wake&&verified.as_deref().is_some_and(mila_stt_commands::is_verified_wake) {
+                        return (Ok("Мила".into()),true);
+                    }
+                    if read&&verified.as_deref().is_some_and(mila_stt_commands::is_verified_read) {
+                        return (Ok("Мила, прочитай чат".into()),true);
+                    }
+                    return (first,true);
+                }
+            }
+        }
+        (first,false)
+    }).await.map_err(|e|e.to_string())?;
+    tracing::info!(%model,retried,elapsed_ms=before.elapsed().as_millis() as u64,recognized=result.as_ref().is_ok_and(|s|!s.trim().is_empty()),"Mila local speech processed");
+    result
+}
+
+async fn transcribe_samples(app: AppHandle<Wry>, samples: Vec<f32>, mila_mode: bool) -> Result<String, String> {
+    if mila_mode {
         let n=samples.len().min(30*16_000);
         let mut wav=Vec::with_capacity(n*2+44);
         wav.extend_from_slice(b"RIFF");
@@ -41,6 +98,7 @@ pub async fn stop_recording(
         wav.extend_from_slice(&((n*2) as u32).to_le_bytes());
         for x in &samples[..n] {wav.extend_from_slice(&((x.clamp(-1.0,1.0)*32767.0) as i16).to_le_bytes());}
         if let Some(words)=crate::mila_providers::transcribe_selected(&app,&wav).await? {return Ok(words);}
+        return mila_local_transcribe(&app,samples,12).await;
     }
 
     // Provider selection priority (first enabled wins):

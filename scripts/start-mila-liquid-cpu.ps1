@@ -5,8 +5,8 @@ param(
     [Parameter(ParameterSetName='Start')][ValidateRange(1,4)][int]$Threads=2
 )
 $ErrorActionPreference='Stop'
-$root=$env:KOMOREBI_LIQUID_ROOT
-if(!$root){throw 'Set KOMOREBI_LIQUID_ROOT to the local model/runtime directory.'}
+$root=$env:MILA_LIQUID_ROOT
+if (-not $root) { throw 'Set MILA_LIQUID_ROOT to the local CPU model installation.' }
 $exe=Join-Path $root 'runtime\llama-b12024\llama-server.exe'
 $models=Join-Path $root 'models\liquid-lfm3-vl-2b-cpu'
 $model=Join-Path $models 'LFM3-VL-2B-Q4_K_M.gguf'
@@ -50,7 +50,7 @@ function Test-OwnHealth([int]$processId) {
 function Write-Status([string]$state,[object]$processId=$null){
     [pscustomobject]@{Status=$state;PID=$processId;Endpoint="$url/v1";Model=$alias;CPUOnly=$true}
 }
-$mutex=New-Object System.Threading.Mutex($false,'Local\Komorebi-Mila-Liquid-20743')
+$mutex=New-Object System.Threading.Mutex($false,'Local\GLFire-Komorobi-Mila-Liquid-20743')
 $lock=$false
 try {
     try{$lock=$mutex.WaitOne([TimeSpan]::FromSeconds(5))}
