@@ -7,6 +7,7 @@ import {listAudioDevices,setAudioInput,setAudioOutput} from "../api/system";
 import type {AudioDevices} from "../api/types";
 
 type Props = {
+  onHideMila?:()=>void;
   mila: ReturnType<typeof useMila>;
   mic: boolean;
   onMic: () => void;
@@ -60,6 +61,7 @@ function Route({ engine, detail }: { engine: string; detail?: string }) {
 }
 
 export default function MilaPanel({
+  onHideMila,
   mila, mic, onMic, liveVoice, inputName, outputName, onAudioChanged, onFullSettings, mode, neutral, onToggleSession, onToggleLive, localTts, onToggleLocalTts, onGameTest, gameTestBusy, gameResult,
   voiceChoices, voiceId, onVoiceChange, onVoicePreview, voicePreviewBusy, voicePreviewStatus, voiceSample,
   providerSettings, controlledOpen, onOpenChange,
@@ -115,6 +117,7 @@ export default function MilaPanel({
     }}>
       <div style={{ display: "grid", gap: 6 }}>
         <button type="button" onClick={collapse}>Свернуть настройки Милы</button>
+        {onHideMila&&<button type="button" onClick={onHideMila}>Свернуть Милу</button>}
         {onFullSettings&&<button type="button" onClick={onFullSettings}>Полные настройки Komorebi</button>}
         <label style={{ display: "grid", gap: 3 }}>Имя для обращения
           <input style={input} value={mila.alias} maxLength={25} onChange={(e) => mila.setAlias(e.target.value)} />
@@ -189,7 +192,8 @@ export default function MilaPanel({
 
       <Group heading="Игра и экран">
         <Route engine="Gemini Flash" detail={active && mila.vision ? "разрешён захват окна игры" : "захват выключен"} />
-        {mila.game
+        {active&&<label style={hint}><input type="checkbox" checked={mila.monitorCapture} onChange={(e)=>void mila.confirmMonitor(e.currentTarget.checked)} /> Основной экран · облачный анализ (до конца сессии)</label>}
+        {mila.game&&!mila.monitorCapture
           ? <><div style={hint} title={mila.game.process}>Окно: {mila.game.title}</div>
             <label style={control}><input type="checkbox" checked={mila.vision} onChange={(e) => void mila.confirmVision(e.target.checked)} /> Разрешить кадры этого окна</label></>
           : <div style={hint}>После включения Милы у тебя есть 3 секунды, чтобы перейти в окно игры.</div>}

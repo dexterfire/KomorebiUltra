@@ -1,3 +1,4 @@
+import { MilaAmbientChat } from "./milaAmbientChat";
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { avatarState } from "../avatarState";
@@ -7,7 +8,7 @@ import { eventSpeech, MilaEventQueue, type StreamEvent } from "./milaEvents";
 import { MilaWakeWindow } from "./milaWake";
 import { milaDiag } from "../milaDiag";
 import { chatAnswerWithoutEcho } from "../../scripts/mila-chat-answer.mjs";
-import { MilaChatHistory, isSpokenChatRoundup, normalizeChatEntry, recapReading } from "../../scripts/mila-chat-roundup.mjs";
+import { MilaChatHistory, parseSpokenMilaChatAction, naturalMilaHostReply, normalizeChatEntry, recapReading } from "../../scripts/mila-chat-roundup.mjs";
 import { clampMilaScreenSeconds, milaScreenDue, milaInitiativeMs, modeAllowsAmbient, modeAllowsChat, modeAllowsMic, modeAllowsVision, parseAddressedMode,parseSplitMilaMode, wantsGameComment, type MilaMode, type MilaVoiceAction } from "../../scripts/mila-modes.mjs";
 
 type Kind = "chat_roundup"|"screen_direct"|"host_direct"|"host_cue"|"chat_direct"|"chat_cue"|"screen";
@@ -56,7 +57,6 @@ export function addressMilaReply(rawName:string,text:string):string{
   if(normalized.startsWith(head+",")||normalized.startsWith(head+"!"))return text;
   return name+", "+text;
 }
-const configuredHost = (import.meta.env.VITE_MILA_HOST_NAME || "").replace(/[^\p{L}\p{N}_. -]/gu, "").slice(0,40).trim();
 function safeChat(text:string){return text.replace(/https?:\/\/\S+/gi,"").replace(/[<>]/g,"").trim().slice(0,320);}
 export function isChatCue(text:string):boolean{
   if (!text.includes("?") && /^(?:всем\s+)?(?:привет|приветик|салют|добрый вечер)[,! ]+(?:всем\s+)?(?:хорошего|доброго|приятного)\s+(?:вечера|дня|стрима)[!.\s]*$/iu.test(text.trim())) return false;
@@ -85,6 +85,7 @@ export function useMila(opts:{mode:MilaMode;onMode:(mode:MilaVoiceAction)=>void;
   const [active,setActive]=useState(false);
   const [game,setGame]=useState<WindowInfo|null>(null);
   const [vision,setVision]=useState(false);
+  const [monitorCapture,setMonitorCapture]=useState(false);
   const [screenSeconds,setScreenSeconds]=useState(()=>clampMilaScreenSeconds(localStorage.getItem(screenFrequencyKey)));
   useEffect(()=>{localStorage.setItem(screenFrequencyKey,String(screenSeconds));},[screenSeconds]);
   const setScreenCommentSeconds=(value:number)=>setScreenSeconds(clampMilaScreenSeconds(value));
@@ -105,6 +106,7 @@ export function useMila(opts:{mode:MilaMode;onMode:(mode:MilaVoiceAction)=>void;
   const testingGame=useRef(false);
   const q=useRef<Candidate[]>([]);
   const history=useRef(new MilaChatHistory());
+  const ambientChat=useRef(new MilaAmbientChat());
   useEffect(()=>{history.current.clear();},[chatSource,channelUrl]);
   const speaking=useRef(false);
   const readyDirect=useRef<{line:Line; at:number; kind:Kind; sourceAt:number;chatKeys?:string[]}|null>(null);
@@ -122,8 +124,8 @@ export function useMila(opts:{mode:MilaMode;onMode:(mode:MilaVoiceAction)=>void;
   const lastChatStatus=useRef("");
   const lastChatCue=useRef(0);
   const activeRef=useRef(false);
-  const current=useRef({alias,game,chat,events,vision,screenSeconds,opts});
-  current.current={alias,game,chat,events,vision,screenSeconds,opts};
+  const current=useRef({alias,game,chat,events,vision,monitorCapture,screenSeconds,opts});
+  current.current={alias,game,chat,events,vision,monitorCapture,screenSeconds,opts};
   useEffect(()=>{localStorage.setItem(key,alias.trim()||aliasDefault);},[alias]);
   const push=useCallback((kind:Kind,text:string,author?:string)=>{
     const at=Date.now();
@@ -132,7 +134,7 @@ export function useMila(opts:{mode:MilaMode;onMode:(mode:MilaVoiceAction)=>void;
     const others=q.current.filter(x=>x.kind!=="chat_direct"&&x.kind!==kind&&at-x.at<30_000);
     q.current=[...direct,...[...others,{kind,text,at,author}].slice(-6)];
   },[]);
-  const requestRoundup=useCallback(()=>push("chat_roundup",""),[push]);
+  const requestRoundup=useCallback((greet=false)=>push("chat_roundup",greet?"greet":""),[push]);
   const requestGame=useCallback(()=>{milaDiag("request","screen_direct");push("screen_direct","");},[push]);
   const voiceBusy=useCallback((kind:"start"|"end"|"done")=>{
     if(kind==="start"){
@@ -165,14 +167,15 @@ export function useMila(opts:{mode:MilaMode;onMode:(mode:MilaVoiceAction)=>void;
         if(overlappedPlayback)milaDiag("mode-input","overlap-accepted");
         wakeWindow.current.clear();current.current.opts.onMode(action);return true;
       }
-      if(isSpokenChatRoundup(text,alias,continuing)){
+      const chatAction=parseSpokenMilaChatAction(text,alias,continuing);
+      if(chatAction){
         if(overlappedPlayback)milaDiag("mode-input","overlap-accepted");
         wakeWindow.current.clear();
-        current.current.opts.onMode("chat-roundup");
+        current.current.opts.onMode(chatAction);
         return true;
       }
       if(m)milaDiag("mode-input","addressed-unmatched");
-    }else if(m&&overlappedPlayback&&(parseAddressedMode(text,alias)||isSpokenChatRoundup(text,alias))){
+    }else if(m&&overlappedPlayback&&(parseAddressedMode(text,alias)||parseSpokenMilaChatAction(text,alias))){
       milaDiag("mode-input","overlap-blocked");
       return true;
     }
@@ -191,10 +194,10 @@ export function useMila(opts:{mode:MilaMode;onMode:(mode:MilaVoiceAction)=>void;
     return true;
   },[requestGame]);
   const arm=async()=>{
-    setArming(true);setVision(false);setStatus("Переключись в окно игры: 3 секунды");
+    setArming(true);setVision(false);setMonitorCapture(false);setStatus("Переключись в окно игры: 3 секунды");
     const rev=++generation.current;
     readyDirect.current=null;
-    lastImage.current=0;lastScreenComment.current=0;lastChatCue.current=0;
+    lastImage.current=0;lastScreenComment.current=0;lastChatCue.current=0;ambientChat.current.clear();
     try{
       const w=await invoke<WindowInfo|null>("mila_arm",{enabled:true});
       if(rev!==generation.current)return;
@@ -206,7 +209,7 @@ export function useMila(opts:{mode:MilaMode;onMode:(mode:MilaVoiceAction)=>void;
   };
   const stop=async()=>{
     localStorage.setItem("komorebi.mila.quick.session","no");
-    ++generation.current;activeRef.current=false;q.current=[];wakeWindow.current.clear();readyDirect.current=null;setActive(false);setArming(false);setGame(null);setVision(false);setStatus("Выключено");
+    ++generation.current;activeRef.current=false;q.current=[];wakeWindow.current.clear();readyDirect.current=null;setActive(false);setArming(false);setGame(null);setVision(false);setMonitorCapture(false);setStatus("Выключено");
     // TTS or frames already sent are not replayed.
     await invoke("mila_arm",{enabled:false}).catch(()=>{});
     await Promise.all([
@@ -216,10 +219,23 @@ export function useMila(opts:{mode:MilaMode;onMode:(mode:MilaVoiceAction)=>void;
     eventQueue.current.clear();setEventStatus("off");
     setChat(false); current.current.opts.stopMic();
   };
+  const confirmMonitor=async(enabled:boolean)=>{
+    const rev=generation.current;
+    if(!activeRef.current||!modeAllowsVision(current.current.opts.mode))return false;
+    try{
+      await invoke("mila_confirm_primary_monitor",{enabled});
+      if(rev!==generation.current||!activeRef.current)return false;
+      setMonitorCapture(enabled);setVision(enabled);readyDirect.current=null;lastImage.current=0;
+      q.current=q.current.filter(x=>x.kind!=="screen"&&x.kind!=="screen_direct");
+      localStorage.setItem("komorebi.mila.quick.game","no");
+      setStatus(enabled?"Основной экран · облачный анализ":"Захват экрана выключен.");return true;
+    }catch{setStatus("Не удалось изменить захват основного экрана.");return false;}
+  };
   const confirmVision=async(enabled:boolean,target=game)=>{
+    if(current.current.monitorCapture&&!enabled)return confirmMonitor(false);
     if(!target)return false;
     if(!enabled)setVision(false);
-    try{await invoke("mila_confirm_game",{pid:target.pid,enabled});setVision(enabled);
+    try{await invoke("mila_confirm_game",{pid:target.pid,enabled});setMonitorCapture(false);setVision(enabled);
       localStorage.setItem("komorebi.mila.quick.game",enabled?"yes":"no");
       if(enabled)localStorage.setItem("komorebi.mila.approvedGame",JSON.stringify([target.title,target.process]));
       return true;}
@@ -234,7 +250,7 @@ export function useMila(opts:{mode:MilaMode;onMode:(mode:MilaVoiceAction)=>void;
     if(!activeRef.current||!current.current.vision||testingGame.current)return;
     const rev=generation.current;
     testingGame.current=true;setGameTestBusy(true);
-    setGameResult("Переключись в выбранную игру: проверю кадр через 3 секунды.");
+    setGameResult(current.current.monitorCapture?"Проверю основной экран через 3 секунды.":"Переключись в выбранную игру: проверю кадр через 3 секунды.");
     try{
       await new Promise(resolve=>window.setTimeout(resolve,3000));
       if(rev!==generation.current||!activeRef.current)return;
@@ -277,7 +293,7 @@ export function useMila(opts:{mode:MilaMode;onMode:(mode:MilaVoiceAction)=>void;
   const setChatEnabled=async(enabled:boolean,persist=true,mode=opts.mode)=>{
     if(!activeRef.current||(enabled&&!modeAllowsChat(mode)))return;
     if(persist)localStorage.setItem("komorebi.mila.quick.chat",enabled?"yes":"no");
-    if(!enabled){setChat(false);history.current.clear();q.current=q.current.filter(x=>x.kind!=="chat_direct"&&x.kind!=="chat_cue"&&!x.explicitChat);}
+    if(!enabled){setChat(false);history.current.clear();ambientChat.current.clear();q.current=q.current.filter(x=>x.kind!=="chat_direct"&&x.kind!=="chat_cue"&&!x.explicitChat);}
     try{const state=await invoke<string>("mila_chat_feed",{enabled,source:chatSource,channelUrl});setChat(enabled);setStatus(state);}
     catch{setChat(enabled);setStatus("Чат пока не подключён. Проверь источник и ссылку.");}
   };
@@ -308,7 +324,8 @@ export function useMila(opts:{mode:MilaMode;onMode:(mode:MilaVoiceAction)=>void;
             return;
           }
           history.current.observe(messages);
-          let cue:{text:string;author:string;key:string}|null=null;
+          const ambientEnabled=modeAllowsAmbient(current.current.opts.mode);
+          if(!ambientEnabled)ambientChat.current.clear();
           for(const m of messages){
             const item=normalizeChatEntry(m);if(!item||history.current.hasAnswered(item.key))continue;
             const t=safeChat(item.text); if(!t)continue;
@@ -317,10 +334,14 @@ export function useMila(opts:{mode:MilaMode;onMode:(mode:MilaVoiceAction)=>void;
               // Viewers can request one observation, but cannot enable capture or change settings.
               if(at-lastChatCue.current>=CHAT_CUE_INTERVAL_MS){lastChatCue.current=at;q.current=[...q.current.filter(x=>x.kind!=="screen_direct"),{kind:"screen_direct",text:"",at,author:item.author,explicitChat:true,chatKeys:[item.key]}];}
             }else if(mentioned(t,c.alias||aliasDefault)){const at=Date.now();q.current=enqueueDirectChat(q.current,{kind:"chat_direct",text:t,at,author:item.author,chatKeys:[item.key]});}
-            else if(isChatCue(t)){cue={text:t,author:item.author,key:item.key};}
+            else if(ambientEnabled&&isChatCue(t)){ambientChat.current.offer({text:t,author:item.author,key:item.key,at:Date.now()});}
           }
-          if(cue&&modeAllowsAmbient(current.current.opts.mode)&&Date.now()-lastChatCue.current>=milaInitiativeMs(current.current.opts.mode,"chat")){
-            const at=Date.now();lastChatCue.current=at;q.current=[...q.current.filter(x=>x.kind!=="chat_cue"),{kind:"chat_cue",text:cue.text,at,author:cue.author,chatKeys:[cue.key]}];
+          const at=Date.now(), interval=milaInitiativeMs(current.current.opts.mode,"chat");
+          if(ambientEnabled&&!q.current.some(x=>x.kind==="chat_cue")&&at-lastChatCue.current>=interval){
+            const cue=ambientChat.current.take(at,interval);
+            if(cue&&!history.current.hasAnswered(cue.key)){
+              lastChatCue.current=at;q.current=[...q.current,{kind:"chat_cue",text:cue.text,at,author:cue.author,chatKeys:[cue.key]}];
+            }
           }
         }).catch(()=>{if(lastChatStatus.current!=="poll-error"){lastChatStatus.current="poll-error";milaDiag("chat-source","poll-error");}}).finally(()=>{polling=false;});
       }
@@ -344,7 +365,7 @@ export function useMila(opts:{mode:MilaMode;onMode:(mode:MilaVoiceAction)=>void;
         const ticket=wakeWindow.current.take(now);
         if(ticket!==null){
           speaking.current=true;
-          const line=configuredHost ? "Слушаю, "+configuredHost+"." : "Слушаю.";
+          const line="Слушаю.";
           c.opts.show(line);
           milaDiag("request","host_wake_ack");
           try{await speakMilaTracked(line,c.opts.voiceChoice,c.opts.localTts);}
@@ -361,7 +382,7 @@ export function useMila(opts:{mode:MilaMode;onMode:(mode:MilaVoiceAction)=>void;
           avatarState.onToken("<mood:"+ready.line.mood+"> "+ready.line.text);
           c.opts.show(ready.line.text);
           if(ready.chatKeys){
-            const heard=await speakMilaTracked(ready.line.text,c.opts.voiceChoice,c.opts.localTts);
+            const heard=await speakMilaTracked(ready.line.text,c.opts.voiceChoice??(c.opts.liveVoice?"gemini-leda":undefined),c.opts.localTts);
             chatOutcome(heard?"audio-ok":"audio-error",ready.chatKeys);
             if(heard)history.current.mark(ready.chatKeys);
           }
@@ -384,7 +405,7 @@ export function useMila(opts:{mode:MilaMode;onMode:(mode:MilaVoiceAction)=>void;
           return;
         }
       }
-      const screenDue=c.game&&c.vision&&modeAllowsVision(c.opts.mode)&&milaScreenDue(c.opts.mode,c.screenSeconds,now,lastImage.current,lastScreenComment.current);
+      const screenDue=(c.monitorCapture||c.game)&&c.vision&&modeAllowsVision(c.opts.mode)&&milaScreenDue(c.opts.mode,c.screenSeconds,now,lastImage.current,lastScreenComment.current);
       let job:Candidate|undefined=next;
       if(next?.kind==="chat_roundup"&&speakingState.isSpeaking())return;
       if(screenDue&&!next) {
@@ -396,12 +417,18 @@ export function useMila(opts:{mode:MilaMode;onMode:(mode:MilaVoiceAction)=>void;
       speaking.current=true;setThinking(true);
       try{
         if(job.kind==="chat_roundup"){
+          if(job.text==="greet"){
+            const line="Всем привет, чат! Рада вас видеть.";
+            c.opts.show(line);
+            await speakMilaTracked(line,c.opts.voiceChoice??(c.opts.liveVoice?"gemini-leda":undefined),c.opts.localTts);
+            return;
+          }
           if(c.chat&&chatSource==="vk"&&history.current.pending().length<5){
             try{const items=await invoke<ChatMessage[]>("mila_chat_recent_vk",{channelUrl});history.current.backfill(items);}catch{/* Use the buffered live chat if the snapshot fails. */}
           }
           if(rev!==generation.current||!activeRef.current)return;
           const messages=c.chat?history.current.pending():[];
-          const voice=c.opts.liveVoice?"gemini-leda":c.opts.voiceChoice;
+          const voice=c.opts.voiceChoice??(c.opts.liveVoice?"gemini-leda":undefined);
           if(!messages.length){const line=c.chat?"Среди недавних сообщений не вижу тех, на которые ещё не ответила.":"Чат сейчас выключен.";
             c.opts.show(line);await speakMilaTracked(line,voice,c.opts.localTts);return;}
           const answerPromise=invoke<Line|null>("mila_turn",{kind:"chat_roundup",text:JSON.stringify(messages.map(({author,text})=>({author,text}))),alias:c.alias||aliasDefault,neutral:c.opts.neutral,withVision:false}).catch(()=>null);
@@ -434,14 +461,15 @@ export function useMila(opts:{mode:MilaMode;onMode:(mode:MilaVoiceAction)=>void;
           if(job.kind==="chat_direct"){q.current=[job,...q.current];chatOutcome("held",job.chatKeys);}
           return;
         }
-        const address=(job.kind==="host_direct"||(job.kind==="screen_direct"&&!job.explicitChat))?configuredHost:job.author;
+        const hostReply=job.kind==="host_direct"||(job.kind==="screen_direct"&&!job.explicitChat);
+        const address=hostReply?undefined:job.author;
         const observation=result??{text:job.kind==="chat_direct"?"Вопрос вижу. Тут сходу не соображу, что ответить.":"На этот раз не удалось разобрать кадр игры.",mood:"neutral"};
         const directChat=job.kind==="chat_direct"||job.kind==="chat_cue";
         const answer=directChat?chatAnswerWithoutEcho(job.text,observation.text,c.alias):observation.text;
         if(!answer&&directChat)chatOutcome("echo",job.chatKeys);
         if(!answer&&job.kind==="chat_cue")return;
         const response=answer||"Вопрос услышала, но пока не могу на него ответить.";
-        const line={...observation,text:address?addressMilaReply(address,response):response};
+        const line={...observation,text:address?addressMilaReply(address,response):hostReply?naturalMilaHostReply(response):response};
         // Keep a direct reply if the host resumes talking before the model returns.
         if(job.kind==="host_direct"&&(job.at!==latestHost.current||Date.now()-job.at>=HOST_LIFETIME))return;
         if(job.kind==="chat_cue"&&latestHost.current>job.at)return;
@@ -468,14 +496,14 @@ export function useMila(opts:{mode:MilaMode;onMode:(mode:MilaVoiceAction)=>void;
         setThinking(false);
         avatarState.onToken("<mood:"+line.mood+"> "+line.text);
         c.opts.show(line.text);
-        if(latest.liveVoice) {
-          if(job.kind==="screen_direct"||job.kind==="screen"||job.kind==="chat_direct"||job.kind==="chat_cue"){
+        if(latest.liveVoice&&!job.chatKeys) {
+          if(job.kind==="screen_direct"||job.kind==="screen"){
             const queued=latest.gameContextLive?.(line.text,job.kind==="screen_direct"?"game-now":job.kind==="screen"?"game":"chat");
             chatOutcome(queued?"live-queued":"live-rejected",job.chatKeys);
             if(queued&&job.kind==="screen")lastScreenComment.current=Date.now();
           }
         } else if(job.chatKeys){
-          const heard=await speakMilaTracked(line.text,latest.voiceChoice,latest.localTts);
+          const heard=await speakMilaTracked(line.text,latest.voiceChoice??(latest.liveVoice?"gemini-leda":undefined),latest.localTts);
           chatOutcome(heard?"audio-ok":"audio-error",job.chatKeys);
           if(heard)history.current.mark(job.chatKeys);
         }
@@ -493,5 +521,5 @@ export function useMila(opts:{mode:MilaMode;onMode:(mode:MilaVoiceAction)=>void;
     },200);
     return ()=>window.clearInterval(timer);
   },[push,chatSource,channelUrl]);
-  return {alias,setAlias,active,game,vision,screenSeconds,setScreenCommentSeconds,restoreGame,confirmVision,status,thinking,arming,arm,stop,chat,chatSource,setChatSource,channelUrl,setChannelUrl,setChatEnabled,events,eventStatus,setEventsEnabled,host,voiceBusy,heard,testGame,gameTestBusy,gameResult,requestGame,requestRoundup};
+  return {alias,setAlias,active,game,vision,monitorCapture,confirmMonitor,screenSeconds,setScreenCommentSeconds,restoreGame,confirmVision,status,thinking,arming,arm,stop,chat,chatSource,setChatSource,channelUrl,setChannelUrl,setChatEnabled,events,eventStatus,setEventsEnabled,host,voiceBusy,heard,testGame,gameTestBusy,gameResult,requestGame,requestRoundup};
 }

@@ -144,6 +144,7 @@ pub fn run() {
             mila_providers::mila_provider_test,
             mila_providers::mila_provider_save,
             mila::mila_confirm_game,
+            mila::mila_confirm_primary_monitor,
             mila::mila_diag,
             mila::mila_turn,
             mila::mila_vk_read,

@@ -80,4 +80,4 @@ export function wantsGameComment(input,alias,allowNoAlias=false){
   ||/^(?:что|чего) (?:ты )?(?:видишь|происходит|творится|делается)(?: |$)/u.test(text)&&screen.test(text)
  );
 }
-export const isMilaVoiceAction=value=>isMilaMode(value)||["neutral","lively","chat-off","chat-on","game-comment","host-only","chat-roundup"].includes(value);
+export const isMilaVoiceAction=value=>isMilaMode(value)||["neutral","lively","chat-off","chat-on","game-comment","host-only","chat-roundup","chat-greet"].includes(value);

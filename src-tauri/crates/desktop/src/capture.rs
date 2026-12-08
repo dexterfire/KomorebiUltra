@@ -107,6 +107,18 @@ pub fn capture_mila_window(pid: u32, title: &str) -> Result<(Vec<u8>, Vec<u8>), 
     let win = matches.next().ok_or_else(|| DesktopError::Capture("Pinned game window not found".into()))?;
     if matches.next().is_some() { return Err(DesktopError::Capture("Ambiguous game window".into())); }
     let frame = image::DynamicImage::ImageRgba8(win.capture_image().map_err(cap_err)?);
+    encode_mila_frame(frame)
+}
+
+/// Explicit session opt-in only: capture the primary display, never other monitors.
+pub fn capture_mila_primary_monitor() -> Result<(Vec<u8>, Vec<u8>), DesktopError> {
+    let monitors = xcap::Monitor::all().map_err(cap_err)?;
+    let primary = monitors.iter().find(|m| m.is_primary().unwrap_or(false))
+        .ok_or_else(|| DesktopError::Capture("Primary monitor not found".into()))?;
+    encode_mila_frame(image::DynamicImage::ImageRgba8(primary.capture_image().map_err(cap_err)?))
+}
+
+fn encode_mila_frame(frame: image::DynamicImage) -> Result<(Vec<u8>, Vec<u8>), DesktopError> {
     let stamp = frame.thumbnail_exact(32, 18).to_luma8().into_raw();
     let (lo, hi) = stamp.iter().fold((255_u8,0_u8),|(lo,hi),&v|(lo.min(v),hi.max(v)));
     if hi.saturating_sub(lo) < 12 { return Err(DesktopError::Capture("Empty game frame".into())); }

@@ -1,5 +1,5 @@
 export type MilaMode="quiet"|"active"|"chat-game"|"host-game";
-export type MilaVoiceAction=MilaMode|"neutral"|"lively"|"chat-off"|"chat-on"|"game-comment"|"host-only"|"chat-roundup";
+export type MilaVoiceAction=MilaMode|"neutral"|"lively"|"chat-off"|"chat-on"|"game-comment"|"host-only"|"chat-roundup"|"chat-greet";
 export function isMilaVoiceAction(value:unknown):value is MilaVoiceAction;
 export function parseSplitMilaMode(input:string):MilaMode|null;
 export function wantsGameComment(input:string, alias:string, allowNoAlias?:boolean):boolean;

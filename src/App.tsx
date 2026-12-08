@@ -1,3 +1,4 @@
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useCallback, useEffect, useRef, useState } from "react";
 import AvatarStage from "./components/AvatarStage";
 import MilaQuickControls from "./components/MilaQuickControls";
@@ -559,8 +560,8 @@ export default function App() {
   useEffect(()=>{milaDiag("mode-active",milaMode);},[milaMode]);
   const applyMilaMode=(next:MilaVoiceAction)=>{
     milaDiag("voice-command",next);
-    if(next==="chat-roundup"){
-      if(modeAllowsChat(milaMode))mila.requestRoundup();
+    if(next==="chat-roundup"||next==="chat-greet"){
+      if(modeAllowsChat(milaMode))mila.requestRoundup(next==="chat-greet");
       else toast.info("Чат отключён в режиме «Стример и игра».");
       return;
     }
@@ -727,7 +728,7 @@ export default function App() {
         onSettingsChanged={refreshSettings}
         settings={settings}
       />
-      <MilaPanel controlledOpen={milaPanelOpen} onOpenChange={setMilaPanelOpen} providerSettings={<MilaProviderControls />} mila={mila} liveVoice={liveVoice} mode={milaMode} neutral={milaNeutral} onToggleSession={()=>void turnMila()} onToggleLive={turnMilaLive} localTts={!!actualVoice&&/^(piper|windows|silero)-/.test(actualVoice)} voiceChoices={voiceCatalog.filter(v=>voiceIds.includes(v.id))} voiceId={actualVoice} onVoiceChange={chooseVoice} onVoicePreview={(id)=>void previewVoice(id)} voicePreviewBusy={voicePreviewBusy} voicePreviewStatus={voicePreviewStatus} voiceSample={voiceSample} onGameTest={mila.testGame} gameTestBusy={mila.gameTestBusy} gameResult={mila.gameResult} inputName={settings?.audio_input_device} outputName={settings?.audio_output_device} onAudioChanged={refreshSettings} onFullSettings={()=>{setMilaPanelOpen(false);setWizardOpen(false);setSettingsOpen(true);}} mic={quickMic} onMic={turnMilaMic} />
+      <MilaPanel onHideMila={()=>{setMilaPanelOpen(false);void getCurrentWindow().hide();}} controlledOpen={milaPanelOpen} onOpenChange={setMilaPanelOpen} providerSettings={<MilaProviderControls />} mila={mila} liveVoice={liveVoice} mode={milaMode} neutral={milaNeutral} onToggleSession={()=>void turnMila()} onToggleLive={turnMilaLive} localTts={!!actualVoice&&/^(piper|windows|silero)-/.test(actualVoice)} voiceChoices={voiceCatalog.filter(v=>voiceIds.includes(v.id))} voiceId={actualVoice} onVoiceChange={chooseVoice} onVoicePreview={(id)=>void previewVoice(id)} voicePreviewBusy={voicePreviewBusy} voicePreviewStatus={voicePreviewStatus} voiceSample={voiceSample} onGameTest={mila.testGame} gameTestBusy={mila.gameTestBusy} gameResult={mila.gameResult} inputName={settings?.audio_input_device} outputName={settings?.audio_output_device} onAudioChanged={refreshSettings} onFullSettings={()=>{setMilaPanelOpen(false);setWizardOpen(false);setSettingsOpen(true);}} mic={quickMic} onMic={turnMilaMic} />
       {!streamMode&&avatarHover&&<TopBar
         mode={settings?.mode ?? "auto"}
         hasKey={settings?.has_openrouter_key ?? false}

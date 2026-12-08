@@ -31,3 +31,29 @@ test("spoken roundup tolerates a pause after Mila and common recognizer spelling
  assert(!isSpokenChatRoundup("Мила, прочитай чат ВК Live","Мила"));
  assert(!isSpokenChatRoundup("Лёха, прочитай чат","Мила",true));
 });
+
+test('gesture-only callers can validate a bang without polluting voice recap',()=>{
+ const row={id:'g1',author:'Viewer',platform:'VK',text:'!dance'};
+ assert.equal(normalizeChatEntry(row,{allowGesture:true}).text,'!dance');
+ assert.equal(normalizeChatEntry(row),null);
+ assert.equal(normalizeChatEntry({...row,text:'/dance'},{allowGesture:true}),null);
+ const h=new MilaChatHistory(); h.observe([row]);assert.deepEqual(h.pending(),[]);
+});
+
+import * as chatVoiceCommands from './mila-chat-roundup.mjs';
+test('greeting is a distinct, microphone-addressed command; not a chat read',()=>{
+ const action=chatVoiceCommands.parseSpokenMilaChatAction;
+ assert.equal(action?.('Мила, поздоровайся с чатом','Мила'),'chat-greet');
+ assert.equal(action?.('Мило, скажи всем привет','Мила'),'chat-greet');
+ assert.equal(action?.('поприветствуй чат','Мила',true),'chat-greet');
+ assert.equal(action?.('поздоровайся с чатом','Мила'),null);
+ assert.equal(action?.('Мила, почему ты не поздоровалась с чатом?','Мила'),null);
+ assert.equal(action?.('Мила, прочитай чат','Мила'),'chat-roundup');
+ assert.equal(action?.('Мила, прочитай чат ВК Live','Мила'),null);
+});
+test('only a leading redundant host name is suppressed, not a meaningful mention',()=>{
+ const natural=chatVoiceCommands.naturalMilaHostReply;
+ assert.equal(natural?.('Михаил, сейчас проверю.'),'Сейчас проверю.');
+ assert.equal(natural?.('Да, Михаил уже в игре.'),'Да, Михаил уже в игре.');
+ assert.equal(natural?.('Слушаю.'),'Слушаю.');
+});

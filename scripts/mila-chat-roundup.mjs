@@ -15,12 +15,25 @@ export function isSpokenChatRoundup(input,alias,allowSplit=false){
  if(/^(?:(?:пожалуйста|давай) )?(?:(?:прочитай|прочти|зачитай|почитай|читай)(?: мне)? (?:чат|чад|чет)(?: пожалуйста)?|(?:прочитай|зачитай|прочти) (?:последние )?(?:пять |5 )?сообщений(?: из чата)?|что (?:там )?(?:сейчас )?в чате)$/u.test(tail))return true;
  return addressed&&/^(?:пожалуйста |давай )?(?:прочитай|прочти|зачитай|почитай|читай|ответь|что|кто)(?: |$)/u.test(tail)&&wantsChatRoundup(tail);
 }
-export function normalizeChatEntry(m){
+export function parseSpokenMilaChatAction(input,alias,allowSplit=false){
+ const tokens=norm(input).match(/[\p{L}\p{N}-]+/gu)||[];
+ const names=norm(alias||"Мила").match(/[\p{L}\p{N}-]+/gu)||[];
+ const addressed=names.length>0&&names.every((n,i)=>n===tokens[i]||(names.length===1&&n==="мила"&&tokens[i]==="мило"));
+ if(!addressed&&!allowSplit)return null;
+ const tail=tokens.slice(addressed?names.length:0).join(" ");
+ if(/^(?:(?:пожалуйста|давай) )?(?:(?:поздоровайся с чатом|поприветствуй чат)|(?:скажи|передай) (?:(?:всем|чату) привет|привет (?:всем|чату)))(?: пожалуйста)?$/u.test(tail))return "chat-greet";
+ return isSpokenChatRoundup(input,alias,allowSplit)?"chat-roundup":null;
+}
+export function naturalMilaHostReply(text){
+ const plain=text.replace(/^\s*михаил\s*[,!:—–-]\s*/iu,"").trimStart();
+ return plain&&plain!==text?plain[0].toLocaleUpperCase("ru")+plain.slice(1):text;
+}
+export function normalizeChatEntry(m,{allowGesture=false}={}){
  const id=String(m?.id??"").replace(/[\x00-\x20]/g,"").slice(0,200);
  const platform=String(m?.platform??"").slice(0,24);
  const author=String(m?.author??"").replace(/[^\p{L}\p{N}_. -]/gu,"").trim().slice(0,30);
  const text=String(m?.text??"").replace(/https?:\/\/\S+|www\.\S+|[\w.+-]+@[\w.-]+\.\w{2,}/giu," ").replace(/[\p{C}<>«»]/gu," ").replace(/\s+/g," ").trim().slice(0,100);
- if(!id||!author||!text||/^[!/]/u.test(text))return null;
+ if(!id||!author||!text||/^\//u.test(text)||(!allowGesture&&text.startsWith('!')))return null;
  return {key:platform+":"+id,platform,author,text};
 }
 export class MilaChatHistory{

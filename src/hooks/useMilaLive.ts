@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { overlapsSpokenText, speakingState } from "../speakingState";
-import { isSpokenChatRoundup } from "../../scripts/mila-chat-roundup.mjs";
+import { parseSpokenMilaChatAction } from "../../scripts/mila-chat-roundup.mjs";
 import { lipSync } from "../lipsync";
 import { invoke } from "@tauri-apps/api/core";
 import { speakText } from "../api/tts";
@@ -59,7 +59,7 @@ export function useMilaLive(onMode:(mode:MilaVoiceAction)=>void) {
       void invoke<string>("mila_transcribe_overlap",{pcm,localOnly:true}).then(text=>{
         if(stopped)return;
         if(utterance.matchesPlayback(text)||overlapsSpokenText(text,[lastReply,reply])){milaDiag("mode-input","echo-filtered");return;}
-        const action=parseAddressedMode(text,alias)||(isSpokenChatRoundup(text,alias)?"chat-roundup":null);
+        const action=parseAddressedMode(text,alias)||parseSpokenMilaChatAction(text,alias);
         if(action){milaDiag("mode-input","overlap-accepted");onModeRef.current(action);}
         else if(wantsGameComment(text,alias))onModeRef.current("game-comment");
         else queuedHost.offer(text,at);
@@ -160,7 +160,7 @@ export function useMilaLive(onMode:(mode:MilaVoiceAction)=>void) {
             };window.clearTimeout(timeout);setStatus("Live: слушаю. Обратись ко мне по имени.");}
           else if(type==="mode_change"&&isMilaVoiceAction(text)){onModeRef.current(text);}
           else if(type==="chat_read_pending"){awaitingUntil=performance.now()+5300;setStatus("Live: читаю чат, готовлю ответ…");}
-          else if(type==="chat_read"&&typeof text==="string"){pendingRead="Михаил, "+text.slice(0,290);awaitingUntil=0;}
+          else if(type==="chat_read"&&typeof text==="string"){pendingRead=text.slice(0,290);awaitingUntil=0;}
           else if(type==="reply_start"){reply="";window.clearTimeout(replyTimer);setReplyText("");}
           else if(type==="reply_text"&&typeof text==="string"){
             reply=(reply+text).slice(0,1200);speakingState.updatePlaybackReference(reply);setReplyText(reply.slice(0,240).trim());
